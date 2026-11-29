@@ -60,7 +60,7 @@
 
 1. 把 `js/config.example.js` 的內容複製到 `js/config.js`（覆蓋原作者的設定），然後填：
    - `endpoint`：上一步的 `/exec` 網址。
-   - `officeTeams`：要各有一間辦公室的 TEAM 名稱，依序排在走廊南側。其他 TEAM 的人坐「共用座位」。
+   - `officeTeams`：要各有一間辦公室的 TEAM 名稱，依序排在南排（畫面最下面一排）。其他 TEAM 的人坐「共用座位」。辦公室大小依人數自動調整（人數＋1 個座位）。
    - `agents`（可省略）：代理人暱稱與 3D 外觀，以 email＋TEAM 對應。沒列到的人顯示 email 的 @ 前段。
    - `sceneBase`：可以沿用公開的 DofLab 場景庫；想固定版本，把 `main` 換成某個 tag 或 commit。
 2. 規劃頁：不需要的話，把 `js/plan.js` 改成只有一行 `window.AGENT_OFFICE_PLAN = null;`，「規劃」按鈕就會隱藏；

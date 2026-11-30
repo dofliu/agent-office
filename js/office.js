@@ -90,10 +90,20 @@ let lastFrame = 0;
 const slow = { t0: 0, n: 0, shown: false };   // 開頭幾秒量一下每秒張數，太慢就提示輕量模式
 box.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 500);
+// 2.5D（2026-11-29 老師要求）：正交鏡頭、從南邊斜斜往下看，整層樓一個畫面放得下。
+// 拖曳＝平移、滾輪／雙指＝縮放、右鍵或雙指轉動＝旋轉（俯角限制在 17°～69°），「旋轉」按鈕每次轉 45°（斜角就是等角視圖）。
+const CAM_D = 60, VIEW_H = 20;                     // 鏡頭離目標的距離；zoom = 1 時畫面高 20 公尺
+const EL_LAND = .7, EL_PORT = .95;                 // 預設俯角（橫式約 40°、直式約 54°）
+let aspect = 1;
+const camera = new THREE.OrthographicCamera(-VIEW_H / 2, VIEW_H / 2, VIEW_H / 2, -VIEW_H / 2, .1, 600);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true; controls.maxPolarAngle = 1.32; controls.minDistance = 1.2; controls.maxDistance = 90;
-let userMoved = false, fly = null; controls.addEventListener('start', () => { userMoved = true; fly = null; });
+controls.enableDamping = true; controls.screenSpacePanning = false; controls.zoomToCursor = true;
+controls.minPolarAngle = Math.PI / 2 - 1.2; controls.maxPolarAngle = Math.PI / 2 - .3; controls.minZoom = .3; controls.maxZoom = 40;
+controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
+let userMoved = false, fly = null, viewAz = null; controls.addEventListener('start', () => { userMoved = true; fly = null; });
+const viewDir = (az, el) => new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+function camAngles() { const o = camera.position.clone().sub(controls.target); return { az: Math.atan2(o.x, o.z), el: Math.asin(Math.min(1, o.y / o.length())) }; }
 const hemi = new THREE.HemisphereLight(0xffffff, 0x556677, 1.15); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(-10, 20, 12); scene.add(sun);
 const bgColor = () => T.bg || css('--office-bg') || '#d6e0e7';
@@ -133,21 +143,48 @@ const nav = { walk: new Set(), free: (x, z) => nav.walk.has(Math.floor(x / CELL)
 
 function resize() {
   const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return;
-  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
-  if (floor && (!userMoved || (w / h < 1) !== lastPortrait)) fit();
+  renderer.setSize(w, h, false); aspect = w / h;
+  camera.left = -VIEW_H * aspect / 2; camera.right = VIEW_H * aspect / 2; camera.top = VIEW_H / 2; camera.bottom = -VIEW_H / 2; camera.updateProjectionMatrix();
+  if (floor && (!userMoved || (aspect < 1) !== lastPortrait)) fit();
 }
 new ResizeObserver(resize).observe(box);
+const pxWorld = () => VIEW_H / camera.zoom / Math.max(1, box.clientHeight);   // 一個螢幕像素是幾公尺（名牌、泡泡固定大小用）
 
+// 一塊地板範圍（scene 座標）在某個方向看過去，要放在畫面正中央時的目標點與 zoom
+function frameBox(x0, y0, x1, y1, az, el, pad = 1, top = 1.6, inset = [0, 0]) {   // inset = 上下被浮動列蓋住的像素
+  const dir = viewDir(az, el), right = new THREE.Vector3(Math.cos(az), 0, -Math.sin(az)), up = new THREE.Vector3().crossVectors(dir, right);
+  const c = new THREE.Vector3((x0 + x1) / 2, 0, -(y0 + y1) / 2); let a = [1e9, -1e9, 1e9, -1e9];
+  for (const x of [x0, x1]) for (const y of [y0, y1]) for (const hgt of [0, top]) {
+    const v = new THREE.Vector3(x, hgt, -y).sub(c), px = v.dot(right), py = v.dot(up);
+    a = [Math.min(a[0], px), Math.max(a[1], px), Math.min(a[2], py), Math.max(a[3], py)];
+  }
+  const t = c.addScaledVector(right, (a[0] + a[1]) / 2).addScaledVector(up, (a[2] + a[3]) / 2);
+  t.addScaledVector(dir, -(t.y - .3) / dir.y);   // 沿視線移回地面附近（正交鏡頭的畫面不變）
+  const h = Math.max(1, box.clientHeight), free = Math.max(.35, 1 - (inset[0] + inset[1]) / h);
+  const zoom = Math.min(VIEW_H * aspect / ((a[1] - a[0]) * pad), VIEW_H * free / ((a[3] - a[2]) * pad));
+  t.addScaledVector(up, (inset[1] - inset[0]) / 2 / h * VIEW_H / zoom);   // 空出上面的資訊列與下面的圖例
+  return { t, zoom, az, el };
+}
+const overlays = () => { const b = box.getBoundingClientRect(), i = info.getBoundingClientRect(), l = legend.getBoundingClientRect();
+  return [i.height ? Math.max(0, i.bottom - b.top) + 4 : 0, l.height ? Math.max(0, b.bottom - l.top) + 4 : 0]; };
+const defaultView = () => ({ az: 0, el: aspect < 1 ? EL_PORT : EL_LAND });   // 從南邊斜看：一整層樓最大、北牆上的螢幕都看得到
 function fit(animate = false) {   // whole floor in view; animate = fly there (重設視角, 回到全景)
-  const { W, D } = floor, t = new THREE.Vector3(W / 2, 0.3, -D / 2);
-  const portrait = camera.aspect < 1; lastPortrait = portrait;
-  const dir = portrait ? new THREE.Vector3(0.62, 1.3, 0).normalize() : new THREE.Vector3(-0.06, 1.25, 0.78).normalize();
-  const across = portrait ? D : W, along = portrait ? W : D;
-  const vf = camera.fov * Math.PI / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect);
-  const dist = Math.max((across / 2 + (portrait ? 2.6 : 1.2)) / Math.tan(hf / 2), (along / 2 + 1.2) * 1.0 / Math.tan(vf / 2)) * (portrait ? 1.08 : 1) * (T.viewPad || 1);
-  if (animate) flyTo(t, t.clone().addScaledVector(dir, dist));
-  else { fly = null; controls.target.copy(t); camera.position.copy(t).addScaledVector(dir, dist); controls.update(); }
+  const portrait = aspect < 1; lastPortrait = portrait;
+  const v = viewAz != null ? { az: viewAz, el: portrait ? EL_PORT : EL_LAND } : defaultView();
+  const f = frameBox(-.3, -.3, floor.W + .3, floor.D + .3, v.az, v.el, (portrait ? 1.02 : 1.03) * (T.viewPad || 1), 1.6, overlays());
+  controls.minZoom = f.zoom * .6;
+  if (animate) flyTo(f.t, f.az, f.el, f.zoom);
+  else { fly = null; setCam(f.t, f.az, f.el, f.zoom); }
   userMoved = false;
+}
+function setCam(t, az, el, zoom) {
+  controls.target.copy(t); camera.position.copy(t).addScaledVector(viewDir(az, el), CAM_D);
+  if (zoom != null) { camera.zoom = zoom; camera.updateProjectionMatrix(); }
+  controls.update();
+}
+function rotateView(step) {   // 每次轉 45°（轉到斜角就是等角視圖），繞著目前畫面中心
+  const { az, el } = camAngles(); viewAz = Math.round((az + step * Math.PI / 4) / (Math.PI / 4)) * (Math.PI / 4);
+  flyTo(controls.target.clone(), viewAz, el, camera.zoom);
 }
 
 // ---------- nav helpers (scene coords in, cells in three x/z) ----------
@@ -211,11 +248,24 @@ function prefab(names, cx, cz) {   // clone library objects into a group relativ
   for (const n of names) { const o = lib.getObjectByName(n); if (!o) continue; const c = o.clone(true); c.position.x -= cx; c.position.z -= cz; g.add(c); }
   return g;
 }
+// 牆：每段牆放在自己的 group 裡並記下朝外的方向，鏡頭轉到哪一邊，朝向鏡頭的牆就自動壓低（cutaway），看得到房間裡面
+let wallCtx = null, cutSig = null;   // wallCtx = 正在蓋的房間中心（scene 座標）
+const CUT_LOW = .22;
+function regWall(obj, nx, nz) { if (floor && floor.walls) floor.walls.push({ obj, nx, nz, base: obj.scale.y }); }
 function wall(group, x0, y0, x1, y1) {   // axis-aligned wall segment in scene coords
   const len = Math.hypot(x1 - x0, y1 - y0); if (len < .05) return;
-  if (T.wallStyle) { styledWall(group, T.wallStyle, x0, y0, x1, y1, WALL_H, WALL_T); return; }   // 場景風格：有花紋的牆
-  const m = new THREE.Mesh(new THREE.BoxGeometry(x0 === x1 ? WALL_T : len, WALL_H, x0 === x1 ? len : WALL_T), wallMat);
-  m.position.set((x0 + x1) / 2, WALL_H / 2, -(y0 + y1) / 2); group.add(m);
+  const sub = new THREE.Group(); group.add(sub);
+  if (T.wallStyle) styledWall(sub, T.wallStyle, x0, y0, x1, y1, WALL_H, WALL_T);   // 場景風格：有花紋的牆
+  else { const m = new THREE.Mesh(new THREE.BoxGeometry(x0 === x1 ? WALL_T : len, WALL_H, x0 === x1 ? len : WALL_T), wallMat);
+    m.position.set((x0 + x1) / 2, WALL_H / 2, -(y0 + y1) / 2); sub.add(m); }
+  if (wallCtx) { const horiz = Math.abs(x1 - x0) > Math.abs(y1 - y0);
+    regWall(sub, horiz ? 0 : Math.sign((x0 + x1) / 2 - wallCtx[0]), horiz ? -Math.sign((y0 + y1) / 2 - wallCtx[1]) : 0); }
+}
+function cutaway() {
+  if (!floor || !floor.walls) return;
+  const { az } = camAngles(), k = Math.round(az * 30); if (k === cutSig) return; cutSig = k;
+  const vx = Math.sin(az), vz = Math.cos(az);
+  for (const w of floor.walls) w.obj.scale.y = w.base * (w.nx * vx + w.nz * vz > .3 ? CUT_LOW / WALL_H : 1);
 }
 function floorPlane(group, x0, y0, x1, y1, color, opacity = 1, lift = 0) {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, y1 - y0), new THREE.MeshStandardMaterial({ color, roughness: .95, transparent: opacity < 1, opacity }));
@@ -236,12 +286,16 @@ function textPlane(text, color, w, h) {
   m.rotation.x = -Math.PI / 2; return m;
 }
 
-// A team office: `pods` desk pods (4 seats each), whiteboard on the side wall, water + plant, door facing the corridor.
+// 一間辦公室的桌組：每組最多 3 欄（6 個座位），盡量平均
+const clusterCols = cols => { const k = Math.ceil(cols / 3), out = []; for (let i = 0; i < k; i++) out.push(Math.floor(cols / k) + (i < cols % k ? 1 : 0)); return out; };
+const officeW = cols => Math.max(4.6, 1.2 + clusterCols(cols).reduce((s, n) => s + n * 1.5 + .8, 0) + .3 * (clusterCols(cols).length - 1) + .9);
+const colsFor = n => Math.max(1, Math.ceil((n + 1) / 2));   // 人數＋1 個空位，兩人一欄
+// A team office: desk clusters sized to the team, whiteboard on the side wall, water + plant, door facing the corridor.
 function buildOffice(room) {
-  const { x0, y0, w, d, doorSide, pods, color, label } = room, g = new THREE.Group();
+  const { x0, y0, w, d, doorSide, cols, color, label } = room, g = new THREE.Group();
   roomFloor(g, x0, y0, x0 + w, y0 + d, color);
-  const sign = textPlane(label, color, Math.min(w - 1, 6), 1.4);
-  sign.position.set(x0 + w / 2, .02, -(doorSide === 'N' ? y0 + .95 : y0 + d - .95)); g.add(sign);
+  const sign = textPlane(label, color, Math.min(w - 1, 6), 1.2);
+  sign.position.set(x0 + w / 2, .02, -(doorSide === 'N' ? y0 + d - .62 : y0 + .62)); g.add(sign);
   const dx = x0 + w / 2, dy = doorSide === 'N' ? y0 + d : y0;
   wall(g, x0, y0, x0, y0 + d); wall(g, x0 + w, y0, x0 + w, y0 + d);
   if (doorSide === 'N') { wall(g, x0, y0, x0 + w, y0); wall(g, x0, y0 + d, dx - .6, y0 + d); wall(g, dx + .6, y0 + d, x0 + w, y0 + d); }
@@ -251,16 +305,19 @@ function buildOffice(room) {
   room.doors = [[dx, dy]];
   const anchors = { seats: [], board: [], water: [], door: { position: [dx, doorSide === 'N' ? dy - .7 : dy + .7, 0], yaw_deg: 0 } };
   const podCY = y0 + d / 2 - (doorSide === 'N' ? .35 : -.35);
-  for (let p = 0; p < pods; p++) {
-    const pcx = x0 + 2.2 + p * 3.4 + 1.2, pg = prefab(['Rug', 'Divider_1', 'Desk_01', 'Desk_02', 'Desk_03', 'Desk_04', 'Chair_01', 'Chair_02', 'Chair_03', 'Chair_04',
-      'Keyboard_01', 'Keyboard_02', 'Keyboard_03', 'Keyboard_04'], 5.5, -3.9);
-    pg.position.set(pcx, 0, -podCY); g.add(pg);
-    navRect(pcx - 1.65, podCY - .75, pcx + 1.65, podCY + .75, false);
-    [[-.75, -1.15, 0], [.75, -1.15, 0], [-.75, 1.15, 180], [.75, 1.15, 180]].forEach(([ox, oy, yaw], k) => {
+  // 桌組：依人數排（2026-11-29 縮小樓層），一組最多左右 3 張桌、面對面共 6 個座位；桌、椅、鍵盤從 001 場景複製
+  let px = x0 + 1.2;
+  for (const n of clusterCols(cols)) {
+    const pcx = px + (n * 1.5 + .8) / 2; px += n * 1.5 + .8 + .3;
+    const pg = prefab(['Rug', 'Divider_1'], 5.5, -3.9); pg.position.set(pcx, 0, -podCY); g.add(pg);
+    pg.getObjectByName('Rug').scale.x = (n * 1.5 + .8) / 3.8; pg.getObjectByName('Divider_1').scale.x = (n * 1.5 - .1) / 2.9;
+    navRect(pcx - n * .75 - .15, podCY - .75, pcx + n * .75 + .15, podCY + .75, false);
+    for (const [src, oy, yaw] of [[1, -1.15, 0], [3, 1.15, 180]]) for (let c = 0; c < n; c++) {
+      const ox = (c - (n - 1) / 2) * 1.5, part = nm => { const o = lib.getObjectByName(nm + '_0' + src).clone(true); o.position.x += -4.75 + ox; o.position.z -= -3.9; pg.add(o); return o; };
+      const desk = part('Desk'), chair = part('Chair'), kb = part('Keyboard');
       const seat = { id: `${room.id}:seat${anchors.seats.length}`, type: 'SEAT', position: [pcx + ox, podCY + oy, 0], yaw_deg: yaw };
-      anchors.seats.push(seat); addScreen(g, seat);
-      addLift(g, seat, pg.getObjectByName('Desk_0' + (k + 1)), pg.getObjectByName('Keyboard_0' + (k + 1)), pg.getObjectByName('Chair_0' + (k + 1)));
-    });
+      anchors.seats.push(seat); addScreen(g, seat); addLift(g, seat, desk, kb, chair);
+    }
   }
   // whiteboard on the west wall, standing spots in front of it
   const wb = prefab(['Whiteboard'], .2, -9); wb.position.set(x0 + .2, 0, -(y0 + d / 2)); g.add(wb);
@@ -281,7 +338,8 @@ function buildLibRoom(room, src, navSrc, meta, signText) {
     if (!o.isMesh) return;
     if (/^(Ceiling|LightPanel|Frames|Projector($|_|\.)|ProjectorScreen)/.test(o.name)) o.visible = false;
     if (T.wallStyle && /^(Wall_|Floor|DOOR_)/.test(o.name)) o.visible = false;   // 場景風格：牆與地板改用自己畫的
-    if (/^Wall_/.test(o.name)) { o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox; o.scale.y = WALL_H / Math.max(.1, bb.max.y - bb.min.y); }
+    if (/^Wall_/.test(o.name)) { o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox; o.scale.y = WALL_H / Math.max(.1, bb.max.y - bb.min.y);
+      const side = o.name[5]; regWall(o, side === 'E' ? 1 : side === 'W' ? -1 : 0, side === 'S' ? 1 : side === 'N' ? -1 : 0); }
   });
   g.position.set(room.x0, 0, -room.y0); scene.add(g); room.group = g;
   const nm = navSrc.clone(true); nm.position.set(room.x0, 0, -room.y0); navFromMesh(nm);
@@ -319,11 +377,13 @@ function buildMeeting(room) {
   scene.add(scr); room.extra.push(scr);
   floor.projector = { mesh: scr, cv, ctx: cv.getContext('2d'), tex, meetingId: null }; projSig = '';
   // B+ upgrade (meeting M202611030011skun): kanban wall (west), 1080p 16:9 trial projection (east), rotatable portrait monitor
-  const kb = panel(2.4, 1.35, 1024, 576, T.frame); kb.mesh.position.set(room.x0 + .12, 1.55, -(room.y0 + 3.2)); kb.mesh.rotation.y = Math.PI / 2;
+  // 2.5D 從南邊看：看板牆、試播投影都改掛在北牆，投影幕的左右兩側（原本在西牆、東牆，從南邊看是側面）
+  room.group.traverse(o => { if ((/^Plant/.test(o.name) && o.position.z < -4) || o.name === 'Whiteboard') o.visible = false; });   // 北牆的白板與角落盆栽會擋住看板牆（報告的人改站在看板牆前）
+  const kb = panel(1.9, 1.07, 1024, 576, T.frame); kb.mesh.position.set(room.x0 + 1.15, 1.62, -(room.y0 + 5.84));
   scene.add(kb.mesh); room.extra.push(kb.mesh); floor.kanban = kb; kb.mesh.userData.screen = 'kanban';
-  const tr = panel(2.2, 1.24, 768, 432, T.frame); tr.mesh.position.set(room.x0 + 7.88, 1.62, -(room.y0 + 2.3)); tr.mesh.rotation.y = -Math.PI / 2;
+  const tr = panel(1.9, 1.07, 768, 432, T.frame); tr.mesh.position.set(room.x0 + 6.85, 1.62, -(room.y0 + 5.84));
   scene.add(tr.mesh); room.extra.push(tr.mesh); floor.trial = tr; tr.mesh.userData.screen = 'trial';
-  const pm = panel(.36, .64, 216, 384, T.bezel, .6); pm.mesh.position.set(room.x0 + 7.5, 1.22, -(room.y0 + 4.05)); pm.mesh.rotation.y = -Math.PI / 2;
+  const pm = panel(.36, .64, 216, 384, T.bezel, .6); pm.mesh.position.set(room.x0 + 7.45, 1.22, -(room.y0 + 4.2)); pm.mesh.rotation.y = -Math.PI / 5;
   scene.add(pm.mesh); room.extra.push(pm.mesh); floor.portrait = pm; pm.mesh.userData.screen = 'portrait'; drawPortrait(pm);
 }
 // A canvas screen with a bezel and a stand leg.
@@ -805,44 +865,59 @@ function clearFloor() {
   nav.walk.clear(); floor = null;
 }
 
-// Lay out: team offices along the south side of a corridor, meeting room (and the shared room if needed) on the north side.
+// Lay out (2026-11-29 2.5D 緊湊樓層，三排兩條走廊)：
+//   南排：團隊辦公室＋共用座位（門朝北）；走廊一
+//   中排：西端通道、B+ 大會議室 15 人、中會議室 8 人、小會議室 6 人（門朝南）；走廊二
+//   北排：茶水間、休憩區、錄課棚（門朝南）
+//   進行中的專案各一間專案辦公室，放在中排或北排比較短的那一排。
 function buildFloor(teams, needShared, projects = []) {
   clearFloor();
-  const D = 7, CORR = 2.6, GAP = .5, rooms = [];
-  let x = 0;
-  // 共用座位（老師 2026-11-06 指令 C202611061254343wir）：搬到南側，緊鄰 NCUT_PJ 辦公室（沒有 NCUT_PJ 就接在最後一間團隊辦公室後面）
-  const sharedRoom = needShared ? { id: 'office:__shared', kind: 'office', team: '__shared', label: '共用座位', color: css('--muted') || U.mute, pods: Math.max(1, Math.ceil((needShared + 1) / 4)), d: D, doorSide: 'N' } : null;
+  const OD = 5.6, CORR = 2, MD = 6, GAP = .4, PASS = 1.6, rooms = [];
+  const south = [];
+  // 共用座位（老師 2026-11-06 指令 C202611061254343wir）：緊鄰 NCUT_PJ 辦公室（沒有 NCUT_PJ 就接在最後一間團隊辦公室後面）
+  const sharedRoom = needShared ? { id: 'office:__shared', kind: 'office', team: '__shared', label: '共用座位', color: css('--muted') || U.mute, cols: colsFor(needShared), d: OD, doorSide: 'N' } : null;
   const pjAt = teams.findIndex(t => String(t.key).toLowerCase() === 'ncut_pj'), sharedAfter = pjAt >= 0 ? pjAt : teams.length - 1;
-  const addOffice = r => { r.w = Math.max(7, 2.2 + r.pods * 3.4 + 1.4); r.x0 = x; r.y0 = 0; rooms.push(r); x += r.w + GAP; };
   teams.forEach((t, i) => {
-    addOffice({ id: 'office:' + t.key, kind: 'office', team: t.key, label: t.label, color: t.color, pods: Math.max(1, Math.ceil((t.count + 1) / 4)), d: D, doorSide: 'N' });
-    if (sharedRoom && i === sharedAfter) addOffice(sharedRoom);
+    south.push({ id: 'office:' + t.key, kind: 'office', team: t.key, label: t.label, color: t.color, cols: colsFor(t.count), d: OD, doorSide: 'N' });
+    if (sharedRoom && i === sharedAfter) south.push(sharedRoom);
   });
-  if (sharedRoom && !teams.length) addOffice(sharedRoom);
-  for (const pj of projects) { rooms.push({ id: 'proj:' + pj.id, kind: 'project', pid: pj.id, label: pj.title, x0: x, y0: 0, w: 7, d: D }); x += 7 + GAP; }   // 進行中的專案各一間
-  const southW = Math.max(x - GAP, 8);
-  // 北側：B+ 大會議室 15 人、中會議室 8 人、小會議室 6 人、茶水間、休憩區（005，10×8 m）、錄課棚
-  const north = [{ id: 'meet', kind: 'meeting', w: 8, d: 6 }, { id: 'meet2', kind: 'smallmeet', label: '中會議室', seats: 8, w: 6.5, d: 6 }, { id: 'meet3', kind: 'smallmeet', label: '小會議室', seats: 6, w: 5.5, d: 6 },
-    { id: 'pantry', kind: 'pantry', w: 8, d: 6 }, ...(lib.loungeScene ? [{ id: 'lounge', kind: 'lounge', w: 10, d: 8 }] : []), { id: 'studio', kind: 'studio', w: 6, d: 6 }];
-  const northW = north.reduce((s, r) => s + r.w, 0) + GAP * (north.length - 1);
-  const W = Math.max(southW, northW); let nx = (W - northW) / 2;
-  for (const r of north) { r.x0 = nx; r.y0 = D + CORR; nx += r.w + GAP; rooms.push(r); }
-  floor = { rooms, W, D: D + CORR + Math.max(7, ...north.map(r => r.d)), extra: [], screens: new Map(), devices: new Map() };
-  // base floor + corridor
-  const base = new THREE.Group();
+  if (sharedRoom && !teams.length) south.push(sharedRoom);
+  for (const r of south) r.w = officeW(r.cols);
+  const mid = [{ id: 'meet', kind: 'meeting', w: 8, d: 6 }, { id: 'meet2', kind: 'smallmeet', label: '中會議室', seats: 8, w: 6.5, d: 6 }, { id: 'meet3', kind: 'smallmeet', label: '小會議室', seats: 6, w: 5.5, d: 6 }];
+  const north = [{ id: 'pantry', kind: 'pantry', w: 8, d: 6 }, ...(lib.loungeScene ? [{ id: 'lounge', kind: 'lounge', w: 10, d: 8 }] : []), { id: 'studio', kind: 'studio', w: 6, d: 6 }];
+  const rowW = list => list.reduce((s, r) => s + r.w, 0) + GAP * Math.max(0, list.length - 1);
+  for (const pj of projects) { const r = { id: 'proj:' + pj.id, kind: 'project', pid: pj.id, label: pj.title, w: 6, d: 6 };   // 進行中的專案各一間
+    (PASS + GAP + rowW(mid) <= rowW(north) ? mid : north).push(r); }
+  const W = Math.max(rowW(south), PASS + GAP + rowW(mid), rowW(north), 12);
+  const yM = OD + CORR, yN = yM + MD + CORR, ND = Math.max(6, ...north.map(r => r.d));
+  const place = (list, x, y) => { for (const r of list) { r.x0 = x; r.y0 = y; x += r.w + GAP; rooms.push(r); } return x - GAP; };
+  place(south, (W - rowW(south)) / 2, 0);
+  const midEnd = place(mid, PASS + GAP, yM);
+  place(north, (W - rowW(north)) / 2, yN); for (const r of north) r.northEdge = true;
+  floor = { rooms, W, D: yN + ND, extra: [], screens: new Map(), devices: new Map(), walls: [] }; cutSig = null;
+  // base floor + corridors (two east–west corridors joined by a passage at the west end, and at the east end when there is room)
+  const base = new THREE.Group(), walk = [[0, OD, W, yM], [0, yM + MD, W, yN], [0, yM, PASS, yM + MD]];
+  if (W - midEnd > 1.4) walk.push([midEnd + GAP, yM, W, yM + MD]);
   if (!T.scene) floorPlane(base, -1, -1, W + 1, floor.D + 1, T.ground ? new THREE.Color(T.ground) : new THREE.Color(bgColor()).offsetHSL(0, 0, -.06));
-  if (T.floor) floorPatch(base, T.floor.corridor, 0, D, W, D + CORR, -.003); else floorPlane(base, 0, D, W, D + CORR, new THREE.Color(T.corridor), 1, .001);
+  for (const [x0, y0, x1, y1] of walk) {
+    if (T.floor) floorPatch(base, T.floor.corridor, x0, y0, x1, y1, -.003); else floorPlane(base, x0, y0, x1, y1, new THREE.Color(T.corridor), 1, .001);
+    navRect(x0 + .3, y0 + .3, x1 - .3, y1 - .3);
+  }
+  for (const [x0, , x1] of walk.slice(2)) navRect(x0 + .3, OD + .3, x1 - .3, yN - .3);   // 通道接上兩條走廊
   scene.add(base); floor.extra.push(base);
-  navRect(.3, D + .3, W - .3, D + CORR - .3);
-  for (const r of rooms) r.kind === 'meeting' ? buildMeeting(r) : r.kind === 'pantry' ? buildPantry(r) : r.kind === 'studio' ? buildStudio(r) : r.kind === 'lounge' ? buildLounge(r)
-    : r.kind === 'smallmeet' ? buildTableRoom(r, { door: 'S', color: T.rooms.meet, sign: `${r.label}（${r.seats} 人）`, signColor: T.rooms.meetSign || T.rooms.meet, seats: r.seats })
-    : r.kind === 'project' ? buildTableRoom(r, { door: 'N', color: T.rooms.project, sign: '專案：' + r.label, signColor: T.rooms.projectSign || T.rooms.project, seats: 8 }) : buildOffice(r);
+  for (const r of rooms) {
+    wallCtx = [r.x0 + r.w / 2, r.y0 + r.d / 2];
+    r.kind === 'meeting' ? buildMeeting(r) : r.kind === 'pantry' ? buildPantry(r) : r.kind === 'studio' ? buildStudio(r) : r.kind === 'lounge' ? buildLounge(r)
+      : r.kind === 'smallmeet' ? buildTableRoom(r, { door: 'S', color: T.rooms.meet, sign: `${r.label}（${r.seats} 人）`, signColor: T.rooms.meetSign || T.rooms.meet, seats: r.seats })
+      : r.kind === 'project' ? buildTableRoom(r, { door: 'S', color: T.rooms.project, sign: '專案：' + r.label, signColor: T.rooms.projectSign || T.rooms.project, seats: 8 }) : buildOffice(r);
+  }
+  wallCtx = null;
   for (const r of rooms) roomOutline(r, roomColor(r));
   // 場景風格：外面的環境（海上平台、庭園…）與每個門口的門框
-  if (T.scene && SCENES[T.scene]) { const env = SCENES[T.scene]({ W, D: floor.D, rooms }); scene.add(env.group); floor.extra.push(env.group); floor.envTick = env.tick;
+  if (T.scene && SCENES[T.scene]) { const env = SCENES[T.scene]({ W, D: floor.D, rooms, corr: [[OD, yM], [yM + MD, yN]] }); scene.add(env.group); floor.extra.push(env.group); floor.envTick = env.tick;
     for (const r of rooms) for (const [dx, dy] of r.doors || []) doorFrame(env.group, T.scene, dx, dy, roomColor(r) || U.mute); }
   // corridor waypoints for patrols
-  floor.corridor = [0.15, 0.4, 0.65, 0.9].map((f, i) => ({ id: 'corr' + i, type: 'STAND', position: [W * f, D + CORR / 2, 0], yaw_deg: 0 }));
+  floor.corridor = [[.15, OD], [.5, OD], [.85, OD], [.85, yM + MD], [.5, yM + MD], [.15, yM + MD]].map(([f, y], i) => ({ id: 'corr' + i, type: 'STAND', position: [W * f, y + CORR / 2, 0], yaw_deg: 0 }));
   floor.byTeam = new Map(rooms.filter(r => r.kind === 'office').map(r => [r.team, r]));
   floor.meeting = rooms.find(r => r.kind === 'meeting'); floor.pantry = rooms.find(r => r.kind === 'pantry'); floor.studio = rooms.find(r => r.kind === 'studio');
   floor.lounge = rooms.find(r => r.kind === 'lounge');
@@ -857,43 +932,68 @@ const EYES = 0x1b1d26, BROWS = 0x3a2a22, MOUTH = 0x8a3b36, SHOES = 0x1d2127;
 // Optional look fields (all have defaults, so old configs still work):
 //   pants 褲子、shoes 鞋子、eyes 眼睛、brows 眉毛（預設髮色）顏色；glasses 眼鏡、badge 識別證（true 或顏色）；height 身高倍率（0.85～1.15，預設 1）。
 // Face, legs and blinking follow the 2026-11-03 meeting M202611031429y54f (plan B, command C20261103165839m9c0).
+// 2026-11-29 老師選 A+B 卡通風格：Q 版比例（頭放大 1.6 倍、身體與腿變短）、卡通著色（三階明暗）、深色描邊、大眼睛加亮點與腮紅。
+const TOON_RAMP = (() => { const t = new THREE.DataTexture(new Uint8Array([110, 190, 255]), 3, 1, THREE.RedFormat);
+  t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return t; })();
+const OUTLINE_C = 0x241f2b, OUTLINE_T = .016, HEAD_S = 1.6, HIP_Y = .36;
+// 描邊：背面朝外推一點的外殼（inverted hull）；方塊改用放大，避免邊角裂開
+function outlineMat() {
+  return new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { color: { value: new THREE.Color(OUTLINE_C) }, opacity: { value: 1 }, thick: { value: OUTLINE_T } },
+    vertexShader: 'uniform float thick; void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position + normal * thick, 1.0); }',
+    fragmentShader: 'uniform vec3 color; uniform float opacity; void main() { gl_FragColor = vec4(color, opacity); }' });
+}
+function addOutlines(root, om) {
+  const list = []; root.traverse(o => { if (o.isMesh && !o.userData.noOutline) list.push(o); });
+  for (const o of list) {
+    const geo = o.geometry; if (!geo.boundingSphere) geo.computeBoundingSphere(); if (geo.boundingSphere.radius < .04) continue;
+    const hull = new THREE.Mesh(geo, om); hull.userData.noOutline = true; hull.raycast = () => {};
+    if (geo.type === 'BoxGeometry') { const p = geo.parameters, t = OUTLINE_T * 2; hull.scale.set(1 + t / p.width, 1 + t / p.height, 1 + t / p.depth); hull.material = om.boxVariant; }
+    o.add(hull);
+  }
+}
 function makePerson(color, look = {}) {
   const g = new THREE.Group(), mats = [];
-  const mat = (c, r = .7) => { const m = new THREE.MeshStandardMaterial({ color: c, roughness: r }); mats.push(m); return m; };
+  const mat = (c, r = .7) => { const m = new THREE.MeshToonMaterial({ color: c, gradientMap: TOON_RAMP }); mats.push(m); return m; };
   const shirt = mat(look.shirt || color, .6), skin = mat(look.skin || SKIN), pants = mat(look.pants || PANTS, .8);
-  const hips = new THREE.Group(); hips.position.y = .5; g.add(hips);
-  // two legs: hip pivot → thigh → knee pivot → shin + shoe, so they swing when walking and bend when seated
+  const hips = new THREE.Group(); hips.position.y = HIP_Y; g.add(hips);
+  // two short legs: hip pivot → thigh → knee pivot → shin + shoe, so they swing when walking and bend when seated
   const shoe = mat(look.shoes || SHOES, .5);
-  const leg = side => { const hp = new THREE.Group(); hp.position.x = side * .08; hips.add(hp);
-    const thigh = new THREE.Mesh(new THREE.BoxGeometry(.13, .26, .18), pants); thigh.position.y = -.13; hp.add(thigh);
-    const knee = new THREE.Group(); knee.position.y = -.25; hp.add(knee);
-    const shin = new THREE.Mesh(new THREE.BoxGeometry(.12, .23, .16), pants); shin.position.y = -.115; knee.add(shin);
-    const sh = new THREE.Mesh(new THREE.BoxGeometry(.13, .05, .22), shoe); sh.position.set(0, -.225, -.03); knee.add(sh);
+  const leg = side => { const hp = new THREE.Group(); hp.position.x = side * .075; hips.add(hp);
+    const thigh = new THREE.Mesh(new THREE.BoxGeometry(.12, .17, .15), pants); thigh.position.y = -.085; hp.add(thigh);
+    const knee = new THREE.Group(); knee.position.y = -.17; hp.add(knee);
+    const shin = new THREE.Mesh(new THREE.BoxGeometry(.11, .14, .14), pants); shin.position.y = -.07; knee.add(shin);
+    const sh = new THREE.Mesh(new THREE.BoxGeometry(.13, .06, .2), shoe); sh.position.set(0, -.16, -.03); knee.add(sh);
     hp.userData.knee = knee; return hp; };
   const legL = leg(-1), legR = leg(1);
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(.2, .3, 4, 12), shirt); torso.position.y = .84; g.add(torso);
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(.055, .065, .1, 10), skin); neck.position.y = 1.17; g.add(neck);
-  const head = new THREE.Group(); head.position.y = 1.32; g.add(head);
-  head.add(new THREE.Mesh(new THREE.SphereGeometry(.15, 18, 14), skin));
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(.032, 8, 6), skin); nose.position.set(0, -.01, -.15); head.add(nose);
-  // face (looks toward -z): eyes blink (scale.y), brows, a small smile (half torus)
-  const eyeM = mat(look.eyes || EYES, .3), browM = mat(look.brows || look.hair || BROWS, .8);
-  const eyes = [-1, 1].map(sx => { const e = new THREE.Mesh(new THREE.SphereGeometry(.022, 10, 8), eyeM); e.position.set(sx * .05, .03, -.142); head.add(e); return e; });
-  for (const sx of [-1, 1]) { const b = new THREE.Mesh(new THREE.BoxGeometry(.05, .012, .012), browM); b.position.set(sx * .05, .068, -.137); b.rotation.z = -sx * .12; head.add(b); }
-  if (!(look.extra || []).includes('mask')) { const mo = new THREE.Mesh(new THREE.TorusGeometry(.03, .007, 6, 12, Math.PI), mat(MOUTH, .6)); mo.position.set(0, -.055, -.142); mo.rotation.z = Math.PI; head.add(mo); }
-  const arm = side => { const pv = new THREE.Group(); pv.position.set(side * .27, 1.08, 0);
-    const m = new THREE.Mesh(new THREE.CapsuleGeometry(.055, .32, 3, 8), shirt); m.position.y = -.21; pv.add(m);
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(.05, 10, 8), skin); hand.position.y = -.44; pv.add(hand); g.add(pv); return pv; };
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(.17, .16, 4, 14), shirt); torso.position.y = .58; g.add(torso);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(.05, .055, .06, 10), skin); neck.position.y = .85; neck.userData.noOutline = true; g.add(neck);
+  // the head is modelled at the old size and scaled up, so hair styles and glasses keep fitting
+  const head = new THREE.Group(); head.position.y = 1.04; head.scale.setScalar(HEAD_S); g.add(head);
+  head.add(new THREE.Mesh(new THREE.SphereGeometry(.15, 20, 16), skin));
+  // face (looks toward -z): big oval eyes with a highlight (blink = scale.y), brows, a small smile, blush
+  const eyeM = mat(look.eyes || EYES, .3), browM = mat(look.brows || look.hair || BROWS, .8), shine = new THREE.MeshBasicMaterial({ color: 0xffffff }); mats.push(shine);
+  const eyes = [-1, 1].map(sx => { const e = new THREE.Group(); e.position.set(sx * .056, .0, -.136); head.add(e);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(.03, 12, 10), eyeM); ball.scale.set(.82, 1.25, .45); e.add(ball);
+    const hi = new THREE.Mesh(new THREE.SphereGeometry(.0095, 8, 6), shine); hi.position.set(sx * .008 + .007, .014, -.012); e.add(hi);
+    e.userData.noOutline = true; ball.userData.noOutline = hi.userData.noOutline = true; return e; });
+  for (const sx of [-1, 1]) { const b = new THREE.Mesh(new THREE.BoxGeometry(.046, .011, .011), browM); b.position.set(sx * .056, .058, -.14); b.rotation.z = -sx * .14; head.add(b);
+    const blush = new THREE.Mesh(new THREE.SphereGeometry(.02, 10, 8), mat(0xf29a9a, .9)); blush.scale.set(1.2, .6, .3); blush.position.set(sx * .092, -.036, -.118); head.add(blush); }
+  if (!(look.extra || []).includes('mask')) { const mo = new THREE.Mesh(new THREE.TorusGeometry(.019, .006, 6, 12, Math.PI), mat(MOUTH, .6)); mo.position.set(0, -.058, -.145); mo.rotation.z = Math.PI; head.add(mo); }
+  const arm = side => { const pv = new THREE.Group(); pv.position.set(side * .215, .76, 0);
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(.05, .15, 3, 8), shirt); m.position.y = -.12; pv.add(m);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(.055, 10, 8), skin); hand.position.y = -.25; pv.add(hand); g.add(pv); return pv; };
   const armL = arm(-1), armR = arm(1);
   const ring = new THREE.Mesh(new THREE.RingGeometry(.34, .42, 32), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .75, side: THREE.DoubleSide, depthWrite: false }));
-  ring.rotation.x = -Math.PI / 2; ring.position.y = .02; g.add(ring);
-  const cup = new THREE.Mesh(new THREE.CylinderGeometry(.045, .04, .1, 10), new THREE.MeshStandardMaterial({ color: 0xffffff })); cup.position.set(0, -.44, -.03); cup.visible = false; armR.add(cup);
+  ring.rotation.x = -Math.PI / 2; ring.position.y = .02; ring.userData.noOutline = true; g.add(ring);
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(.045, .04, .1, 10), mat(0xffffff)); cup.position.set(0, -.27, -.03); cup.visible = false; armR.add(cup);
   dress({ g, head, torso, mat }, look);
+  const om = outlineMat(); om.boxVariant = outlineMat(); om.boxVariant.uniforms.thick.value = 0; mats.push(om, om.boxVariant);
+  addOutlines(g, om);
   const height = Math.min(1.15, Math.max(.85, Number(look.height) || 1)); g.scale.setScalar(height);
   return { g, hips, torso, head, armL, armR, legL, legR, eyes, height, ring, cup, mats };
 }
 // Blink about every 4 s (offset per person); called every frame from animate().
-function blink(p, t, ph) { if (!p.eyes) return; const s = (t + ph * 3) % 4.2 < .13 ? .12 : 1; for (const e of p.eyes) e.scale.y = s; }
+function blink(p, t, ph) { if (!p.eyes) return; const s = (t + ph * 3) % 4.2 < .13 ? .1 : 1; for (const e of p.eyes) e.scale.y = s; }
 // Legs swing opposite to the arms while walking (the trailing knee bends); knees bend 90° when seated.
 function poseLegs(p, swing, seated) {
   if (!p.legL) return;
@@ -925,18 +1025,18 @@ function dress({ g, head, torso, mat }, look) {
     if (extra.has('headband')) add(head, new THREE.BoxGeometry(.11, .045, .012), mat(0xc9d1d9, .3), 0, .07, -.152, -.18);
   }
   if (extra.has('mask')) add(head, new THREE.SphereGeometry(.158, 16, 8, Math.PI * 1.1, Math.PI * .8, Math.PI * .47, Math.PI * .33), mat(0x1f2a3d, .8), 0, 0, 0);
-  if (extra.has('vest')) add(g, new THREE.CapsuleGeometry(.215, .22, 4, 12), mat(0x5d6b3c, .8), 0, .88, 0);
-  if (extra.has('cape')) add(g, new THREE.BoxGeometry(.5, .78, .03), mat(look.capeColor || 0xf2f2ee, .8), 0, .7, .22, -.08);
-  if (extra.has('cloak')) { const cl = mat(0x16171d, .8); add(g, new THREE.CylinderGeometry(.22, .3, .8, 12), cl, 0, .68, 0);
-    for (const [x, y, z] of [[.12, .8, .2], [-.15, .55, .22], [.18, .5, -.2], [-.1, .85, -.21]]) add(g, new THREE.SphereGeometry(.05, 8, 6), mat(0xc0282d, .7), x, y, z).scale.set(1.4, .8, .4); }
+  if (extra.has('vest')) add(g, new THREE.CapsuleGeometry(.185, .14, 4, 12), mat(0x5d6b3c, .8), 0, .6, 0);
+  if (extra.has('cape')) add(g, new THREE.BoxGeometry(.42, .5, .03), mat(look.capeColor || 0xf2f2ee, .8), 0, .56, .19, -.08);
+  if (extra.has('cloak')) { const cl = mat(0x16171d, .8); add(g, new THREE.CylinderGeometry(.2, .27, .6, 12), cl, 0, .5, 0);
+    for (const [x, y, z] of [[.12, .62, .19], [-.15, .42, .21], [.17, .38, -.19], [-.1, .66, -.2]]) add(g, new THREE.SphereGeometry(.05, 8, 6), mat(0xc0282d, .7), x, y, z).scale.set(1.4, .8, .4); }
   if (look.glasses) { const gm = mat(typeof look.glasses === 'string' ? look.glasses : 0x2b2f38, .3);
     for (const sx of [-1, 1]) add(head, new THREE.TorusGeometry(.034, .006, 6, 16), gm, sx * .05, .03, -.158);
     add(head, new THREE.BoxGeometry(.034, .006, .006), gm, 0, .035, -.16); }
-  if (look.badge) { add(g, new THREE.BoxGeometry(.07, .09, .012), mat(0xf6f7f9, .4), .1, .95, -.205);
-    add(g, new THREE.BoxGeometry(.07, .022, .014), mat(typeof look.badge === 'string' ? look.badge : 0x3a6fd8, .5), .1, .985, -.206); }
-  if (extra.has('gourd')) { const gd = mat(0xb68a5a, .7); add(g, new THREE.SphereGeometry(.15, 12, 10), gd, .04, .72, .24); add(g, new THREE.SphereGeometry(.1, 12, 10), gd, -.02, .98, .24); }
+  if (look.badge) { add(g, new THREE.BoxGeometry(.07, .09, .012), mat(0xf6f7f9, .4), .085, .64, -.17);
+    add(g, new THREE.BoxGeometry(.07, .022, .014), mat(typeof look.badge === 'string' ? look.badge : 0x3a6fd8, .5), .085, .675, -.171); }
+  if (extra.has('gourd')) { const gd = mat(0xb68a5a, .7); add(g, new THREE.SphereGeometry(.12, 12, 10), gd, .04, .5, .21); add(g, new THREE.SphereGeometry(.08, 12, 10), gd, -.02, .7, .21); }
 }
-function setFaded(p, faded) { for (const m of p.mats) { m.transparent = faded; m.opacity = faded ? .42 : 1; m.depthWrite = !faded; } p.ring.visible = !faded; }
+function setFaded(p, faded) { for (const m of p.mats) { m.transparent = faded; m.depthWrite = !faded; if (m.uniforms) m.uniforms.opacity.value = faded ? .42 : 1; else m.opacity = faded ? .42 : 1; } p.ring.visible = !faded; }
 
 // Compact name tag: team-coloured pill with a state dot and the short name. Details live in the panel.
 function makeLabel() {
@@ -952,7 +1052,7 @@ function makeLabel() {
     ctx.font = `700 30px ${F}`;
     let name = d.name; while (name.length > 1 && ctx.measureText(name).width > 180) name = name.slice(0, -1);
     if (name !== d.name) name += '…';
-    const w = Math.min(248, ctx.measureText(name).width + 62), x0 = (256 - w) / 2;
+    const w = Math.min(248, ctx.measureText(name).width + 62), x0 = (256 - w) / 2; out.frac = w / 256;
     ctx.globalAlpha = d.faded ? .55 : 1;
     ctx.fillStyle = d.teamColor; ctx.beginPath(); ctx.roundRect(x0, 6, w, 46, 23); ctx.fill();
     ctx.beginPath(); ctx.moveTo(122, 51); ctx.lineTo(128, 60); ctx.lineTo(134, 51); ctx.fill();
@@ -961,7 +1061,7 @@ function makeLabel() {
     ctx.fillStyle = '#0b141c'; ctx.textBaseline = 'middle'; ctx.fillText(name, x0 + 44, 30);
     ctx.globalAlpha = 1; tex.needsUpdate = true;
   }
-  return { spr, set };
+  const out = { spr, set, frac: .5 }; return out;
 }
 // Speech bubble (screen-space, like the name tag) for short lines: greetings, device sounds, what someone is doing.
 function makeBubble() {
@@ -1140,7 +1240,7 @@ function upsert(g, i) {
   if (!ag) {
     const p = makePerson(new THREE.Color(color), g.look || {}); p.g.userData.key = g.key;
     const label = makeLabel(), bubble = makeBubble();
-    ag = { key: g.key, group: g, p, label, bubble, mode, step: i, lift: (agents.size % 2) * .25, path: [], walking: false, wait: Infinity, phase: Math.random() * 6, seated: false, ov: null };
+    ag = { key: g.key, group: g, p, label, bubble, mode, step: i, path: [], walking: false, wait: Infinity, phase: Math.random() * 6, seated: false, ov: null };
     scene.add(p.g); scene.add(label.spr); scene.add(bubble.spr); agents.set(g.key, ag);
     if (firstPlacement) placeAt(ag, targetFor(ag));
     else { const d = B2T(homeOf(g).anchors.door.position); p.g.position.set(d.x, 0, d.z); goTo(ag, targetFor(ag)); }
@@ -1168,7 +1268,7 @@ function update(groups, opts = {}) {
     const g = groups.find(x => x.teamKey === k);
     return { key: k, label: g && g.team ? g.team.label : k.toUpperCase(), color: g ? colorOf(g) : (css('--muted') || '#888'), count: counts.get(k) || 0 };
   });
-  const sig = JSON.stringify([teams.map(t => [t.key, Math.max(1, Math.ceil((t.count + 1) / 4)), t.color, t.label]), shared ? Math.ceil((shared + 1) / 4) : 0, css('--office-bg'), themeName, lastProjects.map(x => [x.id, x.title])]);
+  const sig = JSON.stringify([teams.map(t => [t.key, colsFor(t.count), t.color, t.label]), shared ? colsFor(shared) : 0, css('--office-bg'), themeName, lastProjects.map(x => [x.id, x.title])]);
   if (sig !== layoutSig) {
     layoutSig = sig;
     for (const ag of agents.values()) { scene.remove(ag.p.g); scene.remove(ag.label.spr); scene.remove(ag.bubble.spr); }
@@ -1193,7 +1293,9 @@ function renderLegend() {
     const i = document.createElement('i'); const b = document.createElement('b'); b.textContent = String(counts[k] || 0);
     s.append(i, STATES[k].label, b); legend.append(s);
   }
-  const rv = document.createElement('button'); rv.type = 'button'; rv.textContent = '重設視角'; rv.onclick = () => { if (floor) { closeMenu(); fit(true); } }; legend.append(rv);
+  const rv = document.createElement('button'); rv.type = 'button'; rv.textContent = '重設視角'; rv.onclick = () => { if (floor) { closeMenu(); viewAz = null; fit(true); } }; legend.append(rv);
+  const ro = document.createElement('button'); ro.type = 'button'; ro.textContent = '旋轉 45°'; ro.title = '從另一個角落看（也可以按住右鍵或用兩指旋轉）';
+  ro.onclick = () => { if (floor) { closeMenu(); rotateView(1); } }; legend.append(ro);
   const t = document.createElement('button'); t.type = 'button'; t.textContent = showNames ? '隱藏名牌' : '顯示名牌';
   t.onclick = () => { showNames = !showNames; try { localStorage.setItem('cloudlog.names', showNames ? '1' : '0'); } catch {} renderLegend(); };
   legend.append(t);
@@ -1237,7 +1339,7 @@ function animate(ag, dt, t) {
       const up = desk.rig.lift > LIFT * .6; ag.seated = !(ag.standing || up);
     } else if (ag.standing) { ag.standing = false; }
   }
-  p.g.position.y = ag.seated ? -.04 : 0;
+  p.g.position.y = ag.seated ? .47 - HIP_Y * (p.height || 1) : 0;   // 短腿的 Q 版人物坐下時把身體抬到椅面高度
   p.hips.rotation.x = ag.seated ? Math.PI / 2 : 0; poseLegs(p, 0, ag.seated);
   p.head.rotation.set(0, 0, 0); p.armL.rotation.set(0, 0, 0); p.armR.rotation.set(0, 0, 0); p.torso.scale.y = 1;
   const m = ag.ov ? ag.ov.steps[ag.ov.i].anim : ag.mode === 'rest' ? (ag.restPhase === 'device' || ag.restPhase === 'game' ? 'use' : ag.restPhase === 'lounge' ? 'relax' : 'sip') : ag.mode;
@@ -1277,7 +1379,7 @@ renderer.setAnimationLoop(() => {
       sp.position.set(dev.pos.x + Math.sin(f * 6 + i) * .06, 1.15 + f * .8, dev.pos.z); sp.material.opacity = .55 * (1 - f); const s = .12 + f * .22; sp.scale.set(s, s, 1); });
     dev.tag.visible = showNames;
     if (dev.bubble && dev.bubble.spr.visible && t > dev.bubble.until) dev.bubble.spr.visible = false;
-    if (dev.bubble) { const s = camera.aspect < 1 ? .085 : .11; dev.bubble.spr.scale.set(s * 2, s * 2 * 96 / 512, 1); }
+    if (dev.bubble) { const s = (aspect < 1 ? 96 : 120) * pxWorld(); dev.bubble.spr.scale.set(s * 2, s * 2 * 96 / 512, 1); }
   }
   if (floor) for (const r of floor.rooms) if (r.anchors && r.anchors.seats) for (const st of r.anchors.seats) if (st.rig) {
     const scr = floor.screens.get(st.id), ag = scr && scr.agent; st.rig.target = ag && ag.standing ? LIFT : 0; updateLift(st, dt); }
@@ -1289,17 +1391,36 @@ renderer.setAnimationLoop(() => {
     animate(ag, dt, t);
     const gp = ag.p.g.position;
     ag.label.spr.visible = showNames;
-    ag.label.spr.position.set(gp.x, (ag.seated && !ag.walking ? 1.4 : 1.65) * (ag.p.height || 1) + (ag.lift || 0), gp.z);
-    const s = camera.aspect < 1 ? .085 : .11; ag.label.spr.scale.set(s, s / 4, 1);
+    ag.label.spr.position.set(gp.x, 1.42 * (ag.p.height || 1) + gp.y + (ag.labelDy || 0), gp.z);
+    const s = (aspect < 1 ? 92 : 108) * pxWorld(); ag.label.spr.scale.set(s, s / 4, 1);
     const bb = ag.bubble; if (bb.spr.visible && t > bb.until) bb.spr.visible = false;
     if (bb.spr.visible) { bb.spr.position.copy(ag.label.spr.position); bb.spr.center.y = showNames ? -.75 : 0; bb.spr.scale.set(s * 2, s * 2 * 96 / 512, 1); }
   }
+  declutter(dt);
   meetingTalk(t);
   stepFly(t);
   if (menu.el && menu.track) placeMenu();
-  controls.update(); renderer.render(scene, camera);
+  controls.update(); cutaway(); renderer.render(scene, camera);
 });
 
+// 名牌避讓：坐得很近的人名牌會疊在一起。每張畫面把名牌投影到螢幕上，由下往上排，被擋到的就往上推，再慢慢移過去。
+const _v = new THREE.Vector3();
+function declutter(dt) {
+  if (!showNames) return;
+  const h = box.clientHeight, w = box.clientWidth, list = [];
+  for (const ag of agents.values()) {
+    const sp = ag.label.spr; _v.copy(sp.position); _v.y -= ag.labelDy || 0; _v.project(camera);
+    list.push({ ag, x: (_v.x + 1) / 2 * w, y: (1 - _v.y) / 2 * h, w: sp.scale.x / pxWorld() * ag.label.frac + 4, h: sp.scale.y / pxWorld() * .8 });
+  }
+  list.sort((a, b) => b.y - a.y || a.x - b.x);
+  const placed = [], k = pxWorld() / Math.max(.2, Math.cos(camAngles().el));
+  for (const L of list) {
+    let y = L.y;
+    for (let i = 0; i < 8; i++) { const hit = placed.find(P => Math.abs(P.x - L.x) < (P.w + L.w) / 2 && y - P.y < L.h && P.y - y < P.h); if (!hit) break; y = hit.y - hit.h; }
+    placed.push({ ...L, y });
+    const want = (L.y - y) * k, ag = L.ag; ag.labelDy = (ag.labelDy || 0) + (want - (ag.labelDy || 0)) * Math.min(1, dt * 6);
+  }
+}
 // Meeting speech: one short bubble at a time, taking turns among people sitting in the meeting room.
 const TALK_EVERY = 6, TALK_CHARS = 14;
 let talkAt = 0, talkTurn = 0;
@@ -1378,37 +1499,34 @@ function deviceMenu(dev, pickPerson = false) {
 renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
 // ---------- camera focus: clicking a room, a screen, a person or a device brings the camera to it ----------
 const _q = new THREE.Quaternion(), FLOOR_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-function flyTo(t, p, sec = .9) {
-  fly = { t0: clock.elapsedTime, sec, ft: controls.target.clone(), fp: camera.position.clone(), tt: t.clone(), tp: p.clone() };
+function flyTo(t, az, el, zoom, sec = .9) {   // 鏡頭飛到：目標點、方位角、俯角、zoom（正交鏡頭靠 zoom 拉近）
+  const c = camAngles(); let daz = az - c.az; daz = Math.atan2(Math.sin(daz), Math.cos(daz));   // 走最短的方向轉
+  fly = { t0: clock.elapsedTime, sec, ft: controls.target.clone(), tt: t.clone(), faz: c.az, daz, fel: c.el, tel: el, fz: camera.zoom, tz: zoom };
   userMoved = true;
 }
 function stepFly(t) {
   if (!fly) return;
   const k = Math.min(1, (t - fly.t0) / fly.sec), e = k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;   // ease in-out
-  controls.target.lerpVectors(fly.ft, fly.tt, e); camera.position.lerpVectors(fly.fp, fly.tp, e);
+  setCam(new THREE.Vector3().lerpVectors(fly.ft, fly.tt, e), fly.faz + fly.daz * e, fly.fel + (fly.tel - fly.fel) * e, fly.fz * Math.pow(fly.tz / fly.fz, e));
   if (k >= 1) fly = null;
 }
-function fovs() { const vf = camera.fov * Math.PI / 180; return { vf, hf: 2 * Math.atan(Math.tan(vf / 2) * camera.aspect) }; }
-function focusPoint(p, near) {   // pan to p keeping the viewing direction; come in to `near` metres when further away
-  const off = camera.position.clone().sub(controls.target), d = off.length();
-  const el = Math.min(1.1, Math.max(.5, Math.asin(off.y / d)));
-  const flat = new THREE.Vector3(off.x, 0, off.z); if (flat.lengthSq() < 1e-6) flat.set(0, 0, 1); flat.normalize();
-  flyTo(p, p.clone().addScaledVector(new THREE.Vector3(flat.x * Math.cos(el), Math.sin(el), flat.z * Math.cos(el)), Math.min(d, near)));
+const clampZoom = z => Math.min(controls.maxZoom, Math.max(controls.minZoom, z));
+function focusPoint(p, near) {   // pan to p keeping the viewing direction; zoom in so about `near` metres fit the height
+  const { az, el } = camAngles();
+  flyTo(p.clone().addScaledVector(viewDir(az, el), -(p.y - .3) / Math.sin(el)), az, el, clampZoom(Math.max(camera.zoom, VIEW_H / near)));
 }
-function focusFace(obj, w, h, el = .32, margin = 1.6) {   // look straight at a flat screen (its front is the local +z)
-  if (camera.aspect < 1) margin = Math.min(margin, 1.15);   // phones: fill the narrow width, the menu goes under it
+function focusFace(obj, w, h, el = .36, margin = 1.6) {   // look straight at a flat screen (its front is the local +z)
+  if (aspect < 1) margin = Math.min(margin, 1.15);   // phones: fill the narrow width, the menu goes under it
   obj.updateWorldMatrix(true, false);
   const c = new THREE.Vector3().setFromMatrixPosition(obj.matrixWorld);
   const n = new THREE.Vector3(0, 0, 1).applyQuaternion(obj.getWorldQuaternion(_q)); n.y = 0; n.normalize();
-  const { vf, hf } = fovs(), dist = Math.max(controls.minDistance + .05, (w * margin / 2) / Math.tan(hf / 2), (h * margin / 2) / Math.tan(vf / 2));
-  flyTo(c, c.clone().addScaledVector(new THREE.Vector3(n.x * Math.cos(el), Math.sin(el), n.z * Math.cos(el)), dist));
+  const az = Math.atan2(n.x, n.z), zoom = clampZoom(Math.min(VIEW_H * aspect / (w * margin), VIEW_H / (h * margin)));
+  flyTo(c, az, el, zoom);
   return { c, right: new THREE.Vector3(n.z, 0, -n.x) };   // right-hand side as seen from the front
 }
-function focusRoom(r) {   // the whole room, seen from the same side as the floor overview
-  const c = new THREE.Vector3(r.x0 + r.w / 2, .4, -(r.y0 + r.d / 2)), portrait = camera.aspect < 1;
-  const dir = (portrait ? new THREE.Vector3(.62, 1.3, 0) : new THREE.Vector3(-.06, 1.25, .78)).normalize();
-  const across = portrait ? r.d : r.w, along = portrait ? r.w : r.d, { vf, hf } = fovs();
-  flyTo(c, c.clone().addScaledVector(dir, Math.max((across / 2 + .9) / Math.tan(hf / 2), (along / 2 + .9) * .9 / Math.tan(vf / 2))));
+function focusRoom(r) {   // the whole room, seen from the current side
+  const { az, el } = camAngles(), f = frameBox(r.x0 - .2, r.y0 - .2, r.x0 + r.w + .2, r.y0 + r.d + .2, az, el, 1.12, 1.6, overlays());
+  flyTo(f.t, az, el, clampZoom(f.zoom));
 }
 const ROOM_ZH = { meeting: 'B+ 大會議室（會議／試播）', pantry: '茶水間', studio: '錄課棚', lounge: '休憩區' };
 const roomName = r => ROOM_ZH[r.kind] || (r.kind === 'smallmeet' ? r.label : r.kind === 'project' ? '專案：' + r.label : r.team === '__shared' ? '共用座位' : r.label + ' 辦公室');
@@ -1427,15 +1545,15 @@ const openPlan = () => { if (window.cloudlogBridge && window.cloudlogBridge.plan
 const SCREENS = {
   projector: { name: '會議室投影幕', sub: '進行中的會議；會議結束後播放會議簡報', w: 3.6, h: 2.03,
     open: ['打開會議紀錄', () => { if (window.cloudlogBridge) window.cloudlogBridge.meetings(floor.projector.meetingId || 'list'); }] },
-  kanban: { name: '看板牆', sub: '每位代理人的即時狀態', w: 2.4, h: 1.35, open: ['打開規劃頁', openPlan] },
-  trial: { name: '1080p 試播投影', sub: '16:9 試播畫面', w: 2.2, h: 1.24, open: ['打開規劃頁', openPlan] },
+  kanban: { name: '看板牆', sub: '每位代理人的即時狀態', w: 1.9, h: 1.07, open: ['打開規劃頁', openPlan] },
+  trial: { name: '1080p 試播投影', sub: '16:9 試播畫面', w: 1.9, h: 1.07, open: ['打開規劃頁', openPlan] },
   portrait: { name: '直立副螢幕', sub: '題目卷與解答卷並排對照', w: .36, h: .64, open: null }
 };
 // Projector menu while it plays a meeting's slides: turn pages, open the minutes, approve the conclusion (admin).
 function projectorItems(items, kind, obj, confirm = false, msg = null) {
   if (slideFreeze == null) { slideFreeze = slideIndex(performance.now() / 1000); projSig = ''; drawProjector(); }
   const pj = floor.projector, page = pj.slide, br = window.cloudlogBridge, id = pj.meetingId;
-  const again = (c, m) => () => { const it = []; projectorItems(it, kind, obj, c, m); it.push(backItem()); const S = SCREENS.projector, f = focusFace(obj, S.w, S.h), narrow = camera.aspect < 1, pg = floor.projector.slide, fz = slideFreeze;
+  const again = (c, m) => () => { const it = []; projectorItems(it, kind, obj, c, m); it.push(backItem()); const S = SCREENS.projector, f = focusFace(obj, S.w, S.h), narrow = aspect < 1, pg = floor.projector.slide, fz = slideFreeze;
     showMenu(S.name, pg ? '會議簡報：' + pg.q.title : S.sub, it, () => narrow ? f.c.clone().setY(f.c.y - S.h / 2) : f.c.clone().addScaledVector(f.right, S.w / 2 + .15), false, narrow); slideFreeze = fz; return true; };
   if (msg) items.push({ label: msg.text, cls: msg.bad ? 'mut' : 'pri', disabled: true, run: () => {} });
   if (page) {
@@ -1463,7 +1581,7 @@ function screenMenu(kind, obj) {
   if (kind === 'projector') projectorItems(items, kind, obj);
   else if (S.open) items.push({ label: S.open[0], cls: 'pri', run: S.open[1] });
   items.push(backItem());
-  const narrow = camera.aspect < 1, fz = slideFreeze, pg = kind === 'projector' && floor.projector.slide;
+  const narrow = aspect < 1, fz = slideFreeze, pg = kind === 'projector' && floor.projector.slide;
   showMenu(S.name, pg ? '會議簡報：' + pg.q.title : S.sub, items, () => narrow ? f.c.clone().setY(f.c.y - S.h / 2) : f.c.clone().addScaledVector(f.right, S.w / 2 + .15), false, narrow);
   if (kind === 'projector') slideFreeze = fz;
 }
@@ -1473,7 +1591,7 @@ function deskScreenMenu(seatId) {   // close-up of someone's desk monitors
   if (ag) items.push({ label: '查看紀錄與指令', cls: 'pri', run: () => { if (window.cloudlogBridge) window.cloudlogBridge.open(ag.key); } },
     { label: '讓他做…', run: () => { personMenu(ag); return true; } });
   items.push(backItem());
-  const narrow = camera.aspect < 1;
+  const narrow = aspect < 1;
   showMenu(ag ? shortName(ag) + ' 的螢幕' : '空座位', ag ? stateText(ag) : '', items, () => narrow ? f.c.clone().setY(f.c.y - .25) : f.c.clone().addScaledVector(f.right, .75), false, narrow);
 }
 renderer.domElement.addEventListener('pointerup', e => {

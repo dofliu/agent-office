@@ -166,7 +166,7 @@ function offshore({ W, D }) {
 }
 
 // ---------- 和風町屋：木造屋與庭園 ----------
-function machiya({ W, D, rooms }) {
+function machiya({ W, D, rooms, corr }) {
   const g = new THREE.Group(), k = kit(g), ticks = [], cx = W / 2, cz = -D / 2;
   const wood = M('#4a3122', .8), stone = M('#8b8d88', .95), plaster = M('#efe9db', .9), tileM = M('#3d4349', .6);
   // 庭園地面：苔地、南北各一片枯山水白砂
@@ -177,13 +177,13 @@ function machiya({ W, D, rooms }) {
   k.add(new THREE.Mesh(new THREE.BoxGeometry(pw, .34, pd), [wood, wood, patternMat('planks', pw, pd), wood, wood, wood])).position.set(cx, -.18, cz);
   for (const x of [cx - pw / 2 + .2, cx - pw / 4, cx, cx + pw / 4, cx + pw / 2 - .2]) for (const z of [1.2, -(D + 1.2)]) k.box(.3, .3, .3, stone, x, -.34, z);   // 礎石
   // 屋簷：每間房間朝外那一側的瓦片屋簷
-  for (const r of rooms) { const north = r.y0 > 1, y = north ? r.y0 + r.d + .55 : r.y0 - .55;
+  for (const r of rooms) { const north = r.y0 > 1, y = north ? r.y0 + r.d + .55 : r.y0 - .55; if (north && corr && !r.northEdge) continue;   // 只有靠外面的房間有屋簷（中排的房間沒有）
     const e = k.add(new THREE.Mesh(new THREE.BoxGeometry(r.w + .5, .09, 1.3), [tileM, tileM, patternMat('tile', r.w + .5, 1.3), tileM, tileM, tileM])); e.position.set(r.x0 + r.w / 2, 1.0, -y); e.rotation.x = north ? .32 : -.32;
     k.box(r.w + .5, .14, .14, wood, r.x0 + r.w / 2, 1.2, -(north ? r.y0 + r.d : r.y0)); }
   // 圍牆（土牆＋瓦頂，矮矮的）與西側大門
   const wx0 = -9.5, wx1 = W + 9.5, wy0 = -9, wy1 = D + 9;
   const seg = (x0, y0, x1, y1) => { const len = Math.hypot(x1 - x0, y1 - y0), horiz = y0 === y1; k.box(horiz ? len : .3, 1.2, horiz ? .3 : len, plaster, (x0 + x1) / 2, .28, -(y0 + y1) / 2); k.box(horiz ? len : .62, .16, horiz ? .62 : len, tileM, (x0 + x1) / 2, .96, -(y0 + y1) / 2); };
-  const gy = (rooms.find(r => r.kind === 'office') || { d: 7 }).d + 1.3;   // 走廊中線
+  const gy = corr ? (corr[0][0] + corr[0][1]) / 2 : (rooms.find(r => r.kind === 'office') || { d: 7 }).d + 1.3;   // 走廊中線（西側大門對著南邊那條走廊）
   seg(wx0, wy0, wx1, wy0); seg(wx0, wy1, wx1, wy1); seg(wx1, wy0, wx1, wy1); seg(wx0, wy0, wx0, gy - 1.6); seg(wx0, gy + 1.6, wx0, wy1);
   for (const s of [-1, 1]) k.box(.28, 3.2, .28, wood, wx0, 1.3, -(gy + s * 1.5)); k.box(.5, .22, 4.2, wood, wx0, 2.75, -gy);
   const roof = k.add(new THREE.Mesh(new THREE.BoxGeometry(1.9, .14, 4.8), [tileM, tileM, patternMat('tile', 1.9, 4.8), tileM, tileM, tileM])); roof.position.set(wx0, 3.05, -gy);

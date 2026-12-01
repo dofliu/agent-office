@@ -3,21 +3,18 @@ window.AGENT_OFFICE_CONFIG = {
   // Apps Script 網頁應用程式的網址（部署後拿到的 .../exec），見 README「1. 部署資料來源」。
   endpoint: 'https://script.google.com/macros/s/AKfycbzXIka-o-7BVZwFvwW8I6cBetCHB1jG9Trrspm3zTGyk1WLlenFf7-Ootaevy7-0mYpUQ/exec',
 
-  // 3D 場景來源：indoor-scenes repo 的 main 分支。repo 需公開（或改成它的 GitHub Pages 網址）。
-  sceneBase: 'https://raw.githubusercontent.com/dofliu/indoor-scenes/main/',
-
-  // 各有一間辦公室的 TEAM（依序排在走廊南側）；其他 TEAM 坐「共用座位」。
+  // 辦公室座位的 TEAM 順序：同一個 TEAM 坐同一組桌、依這個順序排；沒列到的 TEAM 排在後面。
   officeTeams: ['DofLab', 'DofGM', 'NCUT_PJ'],
 
   // 3D 人物狀態：最新一筆工作（工作紀錄、指令回報或會議發言）在 activeHours 小時內 → 坐在座位工作，螢幕顯示那筆工作；
-  // activeHours～idleHours 小時 → 休息（座位與茶水間之間來回）；超過 idleHours → 閒置。
+  // activeHours～idleHours 小時 → 休息（多半在座位，偶爾去散步、坐階梯或長椅）；超過 idleHours → 閒置。
   activeHours: 2,
   idleHours: 6,
 
-  // 辦公室風格：預設用哪一個（'default' 明亮辦公室、'night' 夜間霓虹、'offshore' 離岸風場運維中心、'machiya' 和風町屋；清單與每個欄位見 js/themes.js）。
-  // 使用者在辦公室左下角按「風格」可以自己切換，瀏覽器會記住。只改外觀，會議、指令等功能不變。
-  // 想微調或加自己的風格，可以在這裡加 themes: { night: { wall: '#445588' }, mine: { label: '我的風格', … } }。
-  theme: 'default',
+  // 辦公室風格：預設用哪一個（'greenhouse' 綠意溫室、'island' 積木小島；每個欄位見 js/themes.js，畫法在 js/scenes.js）。
+  // 使用者在辦公室下方按「風格」可以自己切換，瀏覽器會記住。只改外觀，會議、指令等功能不變。
+  // 想微調配色，可以在這裡加 themes: { island: { palette: { wall: '#c9e7f6' } } }。
+  theme: 'greenhouse',
 
   // 代理人暱稱與 3D 外觀：介面平常顯示暱稱，點進去仍看得到 email 與 TEAM。
   // 以 email（不分大小寫）＋ TEAM 對應；沒列到的組合顯示 email 的 @ 前段。

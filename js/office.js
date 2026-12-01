@@ -1,34 +1,13 @@
-// Office view: one small office per TEAM + a shared meeting room, built from DofLab scene-library pieces.
-// Agents are people at their own team's desks and act out their latest record.
+// Office view (2026-12 重新設計): one office, two meeting rooms and one big screen, drawn by js/scenes.js
+// in two styles (綠意溫室 greenhouse, 積木小島 island). Agents are Q-style people who act out their latest record.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { SCENES } from './scenes.js';
 
-// Teams that get their own office, in floor order. Any other TEAM sits in the shared hot-desk room.
-import { SCENES, floorPatch, styledWall, doorFrame } from './scenes.js';
 const CFG = window.AGENT_OFFICE_CONFIG || {};
-const OFFICE_TEAMS = (CFG.officeTeams || ['DofLab', 'DofGM', 'NCUT_PJ']).map(t => String(t).replace(/^team\s+/i, '').trim().toLowerCase());
-
+// TEAM order for seating: teammates sit next to each other, in this order; everyone else after them.
+const TEAM_ORDER = (CFG.officeTeams || ['DofLab', 'DofGM', 'NCUT_PJ']).map(t => String(t).replace(/^team\s+/i, '').trim().toLowerCase());
 const box = document.getElementById('office'), info = document.getElementById('oInfo'), legend = document.getElementById('oLegend');
-// Scenes come straight from the indoor-scenes repo (config.sceneBase), so updates there show up here.
-const SCENE_BASE = (CFG.sceneBase || './').replace(/\/?$/, '/');
-const LIB_OFFICE = SCENE_BASE + 'scenes/001_open_office/', LIB_MEET = SCENE_BASE + 'scenes/002_meeting_room/', LIB_PANTRY = SCENE_BASE + 'scenes/004_pantry/';
-const LIB_LOUNGE = SCENE_BASE + 'scenes/005_lounge/';   // 休憩交誼區（2026-11-05 加入）
-const USE_ZH = { coffee: '泡咖啡', microwave: '微波便當', juicer: '打果汁', fridge: '開冰箱', vending: '買飲料', sink: '洗杯子', water: '倒水', tv: '轉電視' };
-const LOUNGE_ZH = { sofa: '坐沙發看電視', beanbag: '窩在懶骨頭', pool: '打撞球', foosball: '玩手足球' };
-// Devices people (and the viewer) can operate. fx = glow colour; steam = little puffs while running; done = bubble when finished.
-const DEV = {
-  coffee:    { name: '咖啡機', act: '沖一杯咖啡', run: '沖煮中', fx: 0xfff1c9, steam: true, done: '咖啡好了 ☕' },
-  juicer:    { name: '果汁機', act: '打一杯果汁', run: '攪打中', fx: 0xffa84a, done: '果汁好了 🍊' },
-  microwave: { name: '微波爐', act: '加熱便當',   run: '加熱中', fx: 0xffb347, done: '叮！' },
-  fridge:    { name: '冰箱',   act: '打開冰箱',   run: '門開著', fx: 0x9fd8ff, done: '關門' },
-  vending:   { name: '販賣機', act: '買一瓶飲料', run: '出貨中', fx: 0xb9f0c4, done: '咚！' },
-  sink:      { name: '水槽',   act: '開水龍頭',   run: '流水中', fx: 0x9fd8ff, done: '洗好了' },
-  water:     { name: '飲水機', act: '倒一杯熱水', run: '出水中', fx: 0xbfe6ff, steam: true, done: '水好了' },
-  studio:    { name: '錄音設備', act: '開始錄音', run: '錄音中', fx: 0xff5a4f, done: '錄好了' },
-  tv:        { name: '電視',     act: '打開電視', run: '播放中', fx: 0x9fb8ff, done: '關電視' }
-};
-const RUN_SEC = 8;
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const B2T = p => new THREE.Vector3(p[0], p[2] || 0, -p[1]);   // scene coords (x east, y north) -> three
 const MIN = 60e3, HOUR = 3600e3, CELL = .25;
@@ -44,14 +23,15 @@ const STATES = {
 };
 const ORDER = ['work', 'meet', 'call', 'present', 'record', 'patrol', 'rest', 'idle'];
 let showNames = true, slowHint = false;
-// ---------- 風格（主題）：js/themes.js 定義外觀，這裡只負責套用；協作功能不受影響 ----------
+// ---------- 風格：js/themes.js 定義外觀（場景、配色、燈光、預設視角），這裡只負責套用；協作功能不受影響 ----------
 const mergeTheme = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? mergeTheme(a[k], b[k]) : b[k]; return o; };
 const THEMES = { ...(window.AGENT_OFFICE_THEMES || {}) };
 for (const k in (CFG.themes || {})) THEMES[k] = THEMES[k] ? mergeTheme(THEMES[k], CFG.themes[k]) : CFG.themes[k];   // config.js 可以加風格或只改幾個欄位
-const THEME_BASE = (window.AGENT_OFFICE_THEMES || {}).default || {};
-let themeName = 'default';
-try { const q = /[?&]theme=([\w-]+)/.exec(location.search); themeName = (q && q[1]) || localStorage.getItem('cloudlog.theme') || CFG.theme || 'default'; } catch { themeName = CFG.theme || 'default'; }
-if (!THEMES[themeName]) themeName = 'default';
+const THEME_BASE = window.AGENT_OFFICE_THEME_BASE || {};
+const THEME_NAMES = Object.keys(THEMES).filter(k => SCENES[THEMES[k].scene]);
+let themeName = THEME_NAMES[0];
+try { const q = /[?&]theme=([\w-]+)/.exec(location.search); themeName = (q && q[1]) || localStorage.getItem('cloudlog.theme') || CFG.theme || themeName; } catch { themeName = CFG.theme || themeName; }
+if (!THEME_NAMES.includes(themeName)) themeName = THEME_NAMES.includes(CFG.theme) ? CFG.theme : THEME_NAMES[0];   // 舊的風格名稱（default、night…）已取消
 let T = mergeTheme(THEME_BASE, THEMES[themeName] || {}), U = T.ui;   // T = 目前的風格，U = 螢幕畫面的配色
 try { showNames = localStorage.getItem('cloudlog.names') !== '0'; } catch {}
 const teamKey = t => (t || '').replace(/^team\s+/i, '').trim().toLowerCase() || '—';
@@ -77,23 +57,24 @@ function classify(g) {
   return 'work';
 }
 
+
 // ---------- three setup ----------
-// 輕量模式（電腦較慢時）：解析度 1 倍、不反鋸齒、每秒最多 24 張、螢幕少更新；設定存在 localStorage，網址加 ?lite=1 也可以
+// 輕量模式（電腦較慢時）：解析度 1 倍、不反鋸齒、沒有影子、每秒最多 24 張、螢幕少更新；設定存在 localStorage，網址加 ?lite=1 也可以
 let LITE = false;
 try { LITE = localStorage.getItem('cloudlog.lite') === '1' || /[?&]lite=1/.test(location.search); } catch {}
 const renderer = new THREE.WebGLRenderer({ antialias: !LITE });
 const pixelRatio = () => LITE ? 1 : Math.min(devicePixelRatio, 2);
 renderer.setPixelRatio(pixelRatio());
+renderer.shadowMap.enabled = !LITE; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 let onScreen = true;   // 捲到看不到 3D 時就不畫
 new IntersectionObserver(es => { onScreen = es.some(e => e.isIntersecting); }).observe(box);
 let lastFrame = 0;
 const slow = { t0: 0, n: 0, shown: false };   // 開頭幾秒量一下每秒張數，太慢就提示輕量模式
 box.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-// 2.5D（2026-11-29 老師要求）：正交鏡頭、從南邊斜斜往下看，整層樓一個畫面放得下。
-// 拖曳＝平移、滾輪／雙指＝縮放、右鍵或雙指轉動＝旋轉（俯角限制在 17°～69°），「旋轉」按鈕每次轉 45°（斜角就是等角視圖）。
+// 2.5D：正交鏡頭、斜斜往下看，整個場景一個畫面放得下。
+// 拖曳＝平移、滾輪／雙指＝縮放、右鍵或雙指轉動＝旋轉（俯角限制在 17°～69°），「旋轉」按鈕每次轉 45°。
 const CAM_D = 60, VIEW_H = 20;                     // 鏡頭離目標的距離；zoom = 1 時畫面高 20 公尺
-const EL_LAND = .7, EL_PORT = .95;                 // 預設俯角（橫式約 40°、直式約 54°）
 let aspect = 1;
 const camera = new THREE.OrthographicCamera(-VIEW_H / 2, VIEW_H / 2, VIEW_H / 2, -VIEW_H / 2, .1, 600);
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -104,41 +85,26 @@ controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
 let userMoved = false, fly = null, viewAz = null; controls.addEventListener('start', () => { userMoved = true; fly = null; });
 const viewDir = (az, el) => new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
 function camAngles() { const o = camera.position.clone().sub(controls.target); return { az: Math.atan2(o.x, o.z), el: Math.asin(Math.min(1, o.y / o.length())) }; }
-const hemi = new THREE.HemisphereLight(0xffffff, 0x556677, 1.15); scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(-10, 20, 12); scene.add(sun);
-const bgColor = () => T.bg || css('--office-bg') || '#d6e0e7';
-const setBg = () => { scene.background = new THREE.Color(bgColor()); };
-function applyLights() { const l = T.light; hemi.color.set(l.sky); hemi.groundColor.set(l.floor); hemi.intensity = l.ambient; sun.color.set(l.sun); sun.intensity = l.sunPower; }
-// 場景庫模型的材質是共用的：記住原色，再乘上風格的 modelTint
-function tintModels() {
-  if (!lib) return; const tint = T.modelTint ? new THREE.Color(T.modelTint) : null, seen = new Set();
-  for (const root of [lib, lib.meetScene, lib.pantryScene, lib.loungeScene]) if (root) root.traverse(o => {
-    for (const m of [].concat(o.material || [])) { if (!m.color || seen.has(m)) continue; seen.add(m);
-      if (!m.userData.baseColor) m.userData.baseColor = m.color.clone();
-      m.color.copy(m.userData.baseColor); if (tint) m.color.multiply(tint); } });
+const hemi = new THREE.HemisphereLight(0xffffff, 0x667788, 1.1); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0006;
+scene.add(sun, sun.target);
+function applyTheme() {
+  U = T.ui; const l = T.light; hemi.color.set(l.sky); hemi.groundColor.set(l.floor); hemi.intensity = l.ambient; sun.color.set(l.sun); sun.intensity = l.sunPower;
+  scene.background = new THREE.Color(T.bg); box.style.background = T.bg;
 }
-function applyTheme() { U = T.ui; applyLights(); setBg(); scene.fog = T.fog ? new THREE.Fog(T.fog.color, T.fog.near, T.fog.far) : null; wallMat.color.set(T.wall); tintModels(); box.style.background = T.bg || ''; }
 function setTheme(name) {
-  if (!THEMES[name]) name = 'default';
+  if (!THEME_NAMES.includes(name)) name = THEME_NAMES[0];
   themeName = name; T = mergeTheme(THEME_BASE, THEMES[name]); try { localStorage.setItem('cloudlog.theme', name); } catch {}
-  applyTheme(); layoutSig = ''; relabelAll(); renderLegend();   // 樓層重建一次，螢幕、名牌、地板都換成新風格
+  applyTheme(); layoutSig = ''; viewAz = null; relabelAll(); renderLegend();   // 場景重建一次，螢幕、名牌都換成新風格
 }
-setBg();
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { setBg(); relabelAll(); });
-new MutationObserver(() => { setBg(); relabelAll(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-
-const loader = new GLTFLoader();
-async function loadGlb(url) {   // binary .glb from the scene repo
-  const r = await fetch(url); if (!r.ok) throw new Error(url.replace(SCENE_BASE, '') + ' HTTP ' + r.status);
-  return loader.parseAsync(await r.arrayBuffer(), '');
-}
+applyTheme();
+new MutationObserver(() => relabelAll()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
 // ---------- floor state ----------
-let lib = null, meetMeta = null, pantryMeta = null, loungeMeta = null;   // loaded assets
-let lastMeetings = [], lastProjects = [], projSig = '';
-let meetAssign = new Map();   // meeting_id -> room (B+ or a small meeting room)
-let floor = null;                                   // current built floor
-let layoutSig = '', fittedSig = '', lastPortrait = null;
+let lastMeetings = [], lastProjects = [];
+let meetAssign = new Map();   // meeting_id -> meeting room
+let floor = null;             // current built scene
+let layoutSig = '', lastPortrait = null;
 const nav = { walk: new Set(), free: (x, z) => nav.walk.has(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) };
 
 function resize() {
@@ -150,12 +116,13 @@ function resize() {
 new ResizeObserver(resize).observe(box);
 const pxWorld = () => VIEW_H / camera.zoom / Math.max(1, box.clientHeight);   // 一個螢幕像素是幾公尺（名牌、泡泡固定大小用）
 
-// 一塊地板範圍（scene 座標）在某個方向看過去，要放在畫面正中央時的目標點與 zoom
-function frameBox(x0, y0, x1, y1, az, el, pad = 1, top = 1.6, inset = [0, 0]) {   // inset = 上下被浮動列蓋住的像素
+// 一塊範圍（three 座標 x0,z0,x1,z1）在某個方向看過去，要放在畫面正中央時的目標點與 zoom
+function frameBox(area, az, el, pad = 1, hs = [0, 1.6], inset = [0, 0]) {   // area = [x0,z0,x1,z1] 或外框點 [[x,z]…]；hs = 要放進畫面的高度範圍；inset = 上下被浮動列蓋住的像素
   const dir = viewDir(az, el), right = new THREE.Vector3(Math.cos(az), 0, -Math.sin(az)), up = new THREE.Vector3().crossVectors(dir, right);
-  const c = new THREE.Vector3((x0 + x1) / 2, 0, -(y0 + y1) / 2); let a = [1e9, -1e9, 1e9, -1e9];
-  for (const x of [x0, x1]) for (const y of [y0, y1]) for (const hgt of [0, top]) {
-    const v = new THREE.Vector3(x, hgt, -y).sub(c), px = v.dot(right), py = v.dot(up);
+  const pts = Array.isArray(area[0]) ? area : [[area[0], area[1]], [area[2], area[1]], [area[0], area[3]], [area[2], area[3]]];
+  const c = new THREE.Vector3(pts.reduce((s, p) => s + p[0], 0) / pts.length, 0, pts.reduce((s, p) => s + p[1], 0) / pts.length); let a = [1e9, -1e9, 1e9, -1e9];
+  for (const [x, z] of pts) for (const hgt of hs) {
+    const v = new THREE.Vector3(x, hgt, z).sub(c), px = v.dot(right), py = v.dot(up);
     a = [Math.min(a[0], px), Math.max(a[1], px), Math.min(a[2], py), Math.max(a[3], py)];
   }
   const t = c.addScaledVector(right, (a[0] + a[1]) / 2).addScaledVector(up, (a[2] + a[3]) / 2);
@@ -167,11 +134,10 @@ function frameBox(x0, y0, x1, y1, az, el, pad = 1, top = 1.6, inset = [0, 0]) { 
 }
 const overlays = () => { const b = box.getBoundingClientRect(), i = info.getBoundingClientRect(), l = legend.getBoundingClientRect();
   return [i.height ? Math.max(0, i.bottom - b.top) + 4 : 0, l.height ? Math.max(0, b.bottom - l.top) + 4 : 0]; };
-const defaultView = () => ({ az: 0, el: aspect < 1 ? EL_PORT : EL_LAND });   // 從南邊斜看：一整層樓最大、北牆上的螢幕都看得到
-function fit(animate = false) {   // whole floor in view; animate = fly there (重設視角, 回到全景)
-  const portrait = aspect < 1; lastPortrait = portrait;
-  const v = viewAz != null ? { az: viewAz, el: portrait ? EL_PORT : EL_LAND } : defaultView();
-  const f = frameBox(-.3, -.3, floor.W + .3, floor.D + .3, v.az, v.el, (portrait ? 1.02 : 1.03) * (T.viewPad || 1), 1.6, overlays());
+const viewOf = () => ({ az: viewAz != null ? viewAz : (aspect < 1 ? 0 : T.view.az), el: aspect < 1 ? Math.max(T.view.el, .9) : T.view.el });
+function fit(animate = false) {   // the whole scene in view; animate = fly there (重設視角, 回到全景)
+  lastPortrait = aspect < 1;
+  const v = viewOf(), f = frameBox(floor.env.outline || floor.bounds, v.az, v.el, 1.02, T.view.hs || [0, 2], overlays());
   controls.minZoom = f.zoom * .6;
   if (animate) flyTo(f.t, f.az, f.el, f.zoom);
   else { fly = null; setCam(f.t, f.az, f.el, f.zoom); }
@@ -182,29 +148,17 @@ function setCam(t, az, el, zoom) {
   if (zoom != null) { camera.zoom = zoom; camera.updateProjectionMatrix(); }
   controls.update();
 }
-function rotateView(step) {   // 每次轉 45°（轉到斜角就是等角視圖），繞著目前畫面中心
+function rotateView(step) {   // 每次轉 45°，繞著目前畫面中心
   const { az, el } = camAngles(); viewAz = Math.round((az + step * Math.PI / 4) / (Math.PI / 4)) * (Math.PI / 4);
   flyTo(controls.target.clone(), viewAz, el, camera.zoom);
 }
 
-// ---------- nav helpers (scene coords in, cells in three x/z) ----------
-function navRect(x0, y0, x1, y1, on = true) {
-  const i0 = Math.floor(x0 / CELL), i1 = Math.ceil(x1 / CELL), j0 = Math.floor(-y1 / CELL), j1 = Math.ceil(-y0 / CELL);
-  for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) {
-    const cx = (i + .5) * CELL, cz = (j + .5) * CELL;
-    if (cx < x0 || cx > x1 || -cz < y0 || -cz > y1) continue;
-    const k = i + ',' + j; on ? nav.walk.add(k) : nav.walk.delete(k);
+// ---------- nav (cells in three x/z) ----------
+function navCells(x0, z0, x1, z1, on, test) {
+  for (let i = Math.floor(x0 / CELL); i < Math.ceil(x1 / CELL); i++) for (let j = Math.floor(z0 / CELL); j < Math.ceil(z1 / CELL); j++) {
+    const cx = (i + .5) * CELL, cz = (j + .5) * CELL; if (cx < x0 || cx > x1 || cz < z0 || cz > z1) continue;
+    if (test && !test(cx, cz)) continue; const k = i + ',' + j; on ? nav.walk.add(k) : nav.walk.delete(k);
   }
-}
-function navFromMesh(obj) {
-  obj.updateMatrixWorld(true);
-  obj.traverse(o => { if (!o.isMesh) return;
-    const pos = o.geometry.attributes.position, idx = o.geometry.index, v = new THREE.Vector3();
-    const tri = (a, b, c) => { const A = [a, b, c].map(i => v.fromBufferAttribute(pos, i).clone().applyMatrix4(o.matrixWorld));
-      nav.walk.add(Math.floor((A[0].x + A[1].x + A[2].x) / 3 / CELL) + ',' + Math.floor((A[0].z + A[1].z + A[2].z) / 3 / CELL)); };
-    if (idx) for (let i = 0; i < idx.count; i += 3) tri(idx.getX(i), idx.getX(i + 1), idx.getX(i + 2));
-    else for (let i = 0; i < pos.count; i += 3) tri(i, i + 1, i + 2);
-  });
 }
 function snap(x, z) { if (nav.free(x, z)) return [x, z]; let b = [x, z], bd = 1e9;
   for (const k of nav.walk) { const [i, j] = k.split(',').map(Number), cx = (i + .5) * CELL, cz = (j + .5) * CELL, d = (cx - x) ** 2 + (cz - z) ** 2; if (d < bd) { bd = d; b = [cx, cz]; } } return b; }
@@ -228,405 +182,32 @@ function astar(sx, sz, gx, gz) {
   return out;
 }
 
-// ---------- building blocks ----------
-const WALL_H = 1.0, WALL_T = .12;
-const wallMat = new THREE.MeshStandardMaterial({ color: 0xe9ecef, roughness: .9 });
-applyTheme();
-const signColor = c => { const k = new THREE.Color(c); return T.sign.amount ? '#' + k.lerp(new THREE.Color(T.sign.tint), T.sign.amount).getHexString() : '#' + k.getHexString(); };
-// 房間地板外框的發光線（風格的 outline > 0 時才畫）
-const roomColor = r => r.kind === 'office' ? r.color : r.kind === 'meeting' || r.kind === 'smallmeet' ? T.rooms.meet : T.rooms[r.kind];
-function roomOutline(r, color) {
-  const wd = T.outline; if (!wd || !color) return;
-  const g = new THREE.Group(), m = new THREE.MeshBasicMaterial({ color: new THREE.Color(color) }), i = .16;
-  const bar = (w, d, x, y) => { const o = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m); o.rotation.x = -Math.PI / 2; o.position.set(x, .035, -y); g.add(o); };
-  bar(r.w - i * 2, wd, r.x0 + r.w / 2, r.y0 + i); bar(r.w - i * 2, wd, r.x0 + r.w / 2, r.y0 + r.d - i);
-  bar(wd, r.d - i * 2, r.x0 + i, r.y0 + r.d / 2); bar(wd, r.d - i * 2, r.x0 + r.w - i, r.y0 + r.d / 2);
-  scene.add(g); floor.extra.push(g);
-}
-function prefab(names, cx, cz) {   // clone library objects into a group relative to (cx, cz) in three coords
-  const g = new THREE.Group();
-  for (const n of names) { const o = lib.getObjectByName(n); if (!o) continue; const c = o.clone(true); c.position.x -= cx; c.position.z -= cz; g.add(c); }
-  return g;
-}
-// 牆：每段牆放在自己的 group 裡並記下朝外的方向，鏡頭轉到哪一邊，朝向鏡頭的牆就自動壓低（cutaway），看得到房間裡面
-let wallCtx = null, cutSig = null;   // wallCtx = 正在蓋的房間中心（scene 座標）
-const CUT_LOW = .22;
-function regWall(obj, nx, nz) { if (floor && floor.walls) floor.walls.push({ obj, nx, nz, base: obj.scale.y }); }
-function wall(group, x0, y0, x1, y1) {   // axis-aligned wall segment in scene coords
-  const len = Math.hypot(x1 - x0, y1 - y0); if (len < .05) return;
-  const sub = new THREE.Group(); group.add(sub);
-  if (T.wallStyle) styledWall(sub, T.wallStyle, x0, y0, x1, y1, WALL_H, WALL_T);   // 場景風格：有花紋的牆
-  else { const m = new THREE.Mesh(new THREE.BoxGeometry(x0 === x1 ? WALL_T : len, WALL_H, x0 === x1 ? len : WALL_T), wallMat);
-    m.position.set((x0 + x1) / 2, WALL_H / 2, -(y0 + y1) / 2); sub.add(m); }
-  if (wallCtx) { const horiz = Math.abs(x1 - x0) > Math.abs(y1 - y0);
-    regWall(sub, horiz ? 0 : Math.sign((x0 + x1) / 2 - wallCtx[0]), horiz ? -Math.sign((y0 + y1) / 2 - wallCtx[1]) : 0); }
-}
+// 牆：場景標出來的牆（朝外方向 nx, nz），鏡頭轉到哪一邊，朝向鏡頭的牆就壓低，看得到裡面
+let cutSig = null;
+const CUT = .18;
 function cutaway() {
-  if (!floor || !floor.walls) return;
+  if (!floor || !floor.walls.length) return;
   const { az } = camAngles(), k = Math.round(az * 30); if (k === cutSig) return; cutSig = k;
   const vx = Math.sin(az), vz = Math.cos(az);
-  for (const w of floor.walls) w.obj.scale.y = w.base * (w.nx * vx + w.nz * vz > .3 ? CUT_LOW / WALL_H : 1);
-}
-function floorPlane(group, x0, y0, x1, y1, color, opacity = 1, lift = 0) {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, y1 - y0), new THREE.MeshStandardMaterial({ color, roughness: .95, transparent: opacity < 1, opacity }));
-  m.rotation.x = -Math.PI / 2; m.position.set((x0 + x1) / 2, .005 + lift, -(y0 + y1) / 2); group.add(m); return m;
-}
-// 房間地板：場景風格先鋪花紋（榻榻米、防滑墊…），再疊一層房間顏色
-function roomFloor(g, x0, y0, x1, y1, color, opacity = T.roomTint) {
-  if (T.floor) floorPatch(g, T.floor.room, x0, y0, x1, y1, -.003);
-  return floorPlane(g, x0, y0, x1, y1, color, opacity, .002);
-}
-function textPlane(text, color, w, h) {
-  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256; const x = cv.getContext('2d');
-  let fs = 150; do { x.font = `800 ${fs}px "Noto Sans TC","PingFang TC",sans-serif`; } while (x.measureText(text).width > 980 && (fs -= 10) > 40);
-  x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.fillStyle = signColor(color); x.fillText(text, 512, 132);
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: T.sign.opacity, depthWrite: false }));
-  m.rotation.x = -Math.PI / 2; return m;
+  for (const w of floor.walls) w.obj.scale.y = w.base * (w.nx * vx + w.nz * vz > .3 ? CUT : 1);
 }
 
-// 一間辦公室的桌組：每組最多 3 欄（6 個座位），盡量平均
-const clusterCols = cols => { const k = Math.ceil(cols / 3), out = []; for (let i = 0; i < k; i++) out.push(Math.floor(cols / k) + (i < cols % k ? 1 : 0)); return out; };
-const officeW = cols => Math.max(4.6, 1.2 + clusterCols(cols).reduce((s, n) => s + n * 1.5 + .8, 0) + .3 * (clusterCols(cols).length - 1) + .9);
-const colsFor = n => Math.max(1, Math.ceil((n + 1) / 2));   // 人數＋1 個空位，兩人一欄
-// A team office: desk clusters sized to the team, whiteboard on the side wall, water + plant, door facing the corridor.
-function buildOffice(room) {
-  const { x0, y0, w, d, doorSide, cols, color, label } = room, g = new THREE.Group();
-  roomFloor(g, x0, y0, x0 + w, y0 + d, color);
-  const sign = textPlane(label, color, Math.min(w - 1, 6), 1.2);
-  sign.position.set(x0 + w / 2, .02, -(doorSide === 'N' ? y0 + d - .62 : y0 + .62)); g.add(sign);
-  const dx = x0 + w / 2, dy = doorSide === 'N' ? y0 + d : y0;
-  wall(g, x0, y0, x0, y0 + d); wall(g, x0 + w, y0, x0 + w, y0 + d);
-  if (doorSide === 'N') { wall(g, x0, y0, x0 + w, y0); wall(g, x0, y0 + d, dx - .6, y0 + d); wall(g, dx + .6, y0 + d, x0 + w, y0 + d); }
-  else { wall(g, x0, y0 + d, x0 + w, y0 + d); wall(g, x0, y0, dx - .6, y0); wall(g, dx + .6, y0, x0 + w, y0); }
-  navRect(x0 + .3, y0 + .3, x0 + w - .3, y0 + d - .3);
-  navRect(dx - .45, dy - .6, dx + .45, dy + .6);                 // through the door
-  room.doors = [[dx, dy]];
-  const anchors = { seats: [], board: [], water: [], door: { position: [dx, doorSide === 'N' ? dy - .7 : dy + .7, 0], yaw_deg: 0 } };
-  const podCY = y0 + d / 2 - (doorSide === 'N' ? .35 : -.35);
-  // 桌組：依人數排（2026-11-29 縮小樓層），一組最多左右 3 張桌、面對面共 6 個座位；桌、椅、鍵盤從 001 場景複製
-  let px = x0 + 1.2;
-  for (const n of clusterCols(cols)) {
-    const pcx = px + (n * 1.5 + .8) / 2; px += n * 1.5 + .8 + .3;
-    const pg = prefab(['Rug', 'Divider_1'], 5.5, -3.9); pg.position.set(pcx, 0, -podCY); g.add(pg);
-    pg.getObjectByName('Rug').scale.x = (n * 1.5 + .8) / 3.8; pg.getObjectByName('Divider_1').scale.x = (n * 1.5 - .1) / 2.9;
-    navRect(pcx - n * .75 - .15, podCY - .75, pcx + n * .75 + .15, podCY + .75, false);
-    for (const [src, oy, yaw] of [[1, -1.15, 0], [3, 1.15, 180]]) for (let c = 0; c < n; c++) {
-      const ox = (c - (n - 1) / 2) * 1.5, part = nm => { const o = lib.getObjectByName(nm + '_0' + src).clone(true); o.position.x += -4.75 + ox; o.position.z -= -3.9; pg.add(o); return o; };
-      const desk = part('Desk'), chair = part('Chair'), kb = part('Keyboard');
-      const seat = { id: `${room.id}:seat${anchors.seats.length}`, type: 'SEAT', position: [pcx + ox, podCY + oy, 0], yaw_deg: yaw };
-      anchors.seats.push(seat); addScreen(g, seat); addLift(g, seat, desk, kb, chair);
-    }
-  }
-  // whiteboard on the west wall, standing spots in front of it
-  const wb = prefab(['Whiteboard'], .2, -9); wb.position.set(x0 + .2, 0, -(y0 + d / 2)); g.add(wb);
-  for (const oy of [-.45, .45]) anchors.board.push({ id: `${room.id}:board${anchors.board.length}`, type: 'STAND', position: [x0 + 1.1, y0 + d / 2 + oy, 0], yaw_deg: 90 });
-  // water dispenser + plant in the east corners
-  const wy = doorSide === 'N' ? y0 + .6 : y0 + d - .6;
-  const wd = prefab(['WaterDispenser'], 15.5, -2.8); wd.position.set(x0 + w - .45, 0, -wy); g.add(wd);
-  anchors.water.push({ id: `${room.id}:water`, type: 'POI', use: 'water', position: [x0 + w - 1.2, wy, 0], yaw_deg: -90 });
-  const pl = prefab(['Plant'], .7, -.7); pl.position.set(x0 + w - .6, 0, -(doorSide === 'N' ? y0 + d - .6 : y0 + .6)); g.add(pl);
-  room.anchors = anchors; room.group = g; scene.add(g);
-  addDevice(room, anchors.water[0], g, null);
-}
-
-// Library rooms (002 meeting room, 004 pantry) with walls cut down so you can see in from above.
-function buildLibRoom(room, src, navSrc, meta, signText) {
-  const g = src.clone(true);
-  g.traverse(o => {
-    if (!o.isMesh) return;
-    if (/^(Ceiling|LightPanel|Frames|Projector($|_|\.)|ProjectorScreen)/.test(o.name)) o.visible = false;
-    if (T.wallStyle && /^(Wall_|Floor|DOOR_)/.test(o.name)) o.visible = false;   // 場景風格：牆與地板改用自己畫的
-    if (/^Wall_/.test(o.name)) { o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox; o.scale.y = WALL_H / Math.max(.1, bb.max.y - bb.min.y);
-      const side = o.name[5]; regWall(o, side === 'E' ? 1 : side === 'W' ? -1 : 0, side === 'S' ? 1 : side === 'N' ? -1 : 0); }
-  });
-  g.position.set(room.x0, 0, -room.y0); scene.add(g); room.group = g;
-  const nm = navSrc.clone(true); nm.position.set(room.x0, 0, -room.y0); navFromMesh(nm);
-  const sign = textPlane(signText, css('--muted') || U.mute, 4, 1); sign.position.set(room.x0 + room.w / 2, .02, -(room.y0 + .9)); scene.add(sign); room.extra = [sign];
-  const A = meta.anchors.map(a => ({ ...a, id: room.id + ':' + a.id, position: [a.position[0] + room.x0, a.position[1] + room.y0, 0] }));
-  const south = meta.doors.filter(d => d.wall === 'S');
-  room.doors = south.map(d => [d.position[0] + room.x0, room.y0]);
-  if (T.wallStyle) { const sg = new THREE.Group(), { x0, y0, w, d } = room; let x = x0;
-    roomFloor(sg, x0, y0, x0 + w, y0 + d, roomColor(room) || U.mute);
-    wall(sg, x0, y0, x0, y0 + d); wall(sg, x0 + w, y0, x0 + w, y0 + d); wall(sg, x0, y0 + d, x0 + w, y0 + d);
-    for (const [dx] of [...room.doors].sort((a, b) => a[0] - b[0])) { wall(sg, x, y0, dx - .6, y0); x = dx + .6; } wall(sg, x, y0, x0 + w, y0);
-    scene.add(sg); room.extra.push(sg); }
-  for (const dr of south) { const x = dr.position[0] + room.x0, y = room.y0; navRect(x - .45, y - .7, x + .45, y + .7); }
-  const d0 = south[0] || meta.doors[0];
-  return { A, door: { id: room.id + ':door', type: 'STAND', position: [d0.position[0] + room.x0, room.y0 - .8, 0], yaw_deg: 0 } };
-}
-function buildMeeting(room) {
-  const { A, door } = buildLibRoom(room, lib.meetScene, lib.meetNav, meetMeta, 'B+ 大會議室（15 人）');
-  room.anchors = { seats: A.filter(a => /SEAT_meeting/.test(a.id)), stands: A.filter(a => /STAND_/.test(a.id)), water: A.filter(a => /POI_water/.test(a.id)), door };
-  // 002 has 12 seats; the big room seats 15, so add a back row of 3 chairs behind the south side of the table (老師 2026-11-05)
-  const ch = room.group.getObjectByName('Chair_01');
-  if (ch) for (const [i, x] of [4.0, 5.0, 6.0].entries()) {
-    const c = ch.clone(true); c.position.set(x, 0, -.95); room.group.add(c);
-    room.anchors.seats.push({ id: room.id + ':SEAT_back_' + (i + 1), type: 'SEAT', use: 'meeting', position: [room.x0 + x, room.y0 + .95, 0], yaw_deg: 0 });
-  }
-  room.cap = room.anchors.seats.length;
-  for (const a of room.anchors.water) addDevice(room, { ...a, use: 'water' }, scene, room.extra);
-  // projector screen on the north side showing the current meeting
-  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 576;
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const scr = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.03), new THREE.MeshBasicMaterial({ map: tex }));
-  scr.position.set(room.x0 + 4, 1.55, -(room.y0 + 5.6)); scr.userData.projector = true;
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(3.75, 2.18, .06), new THREE.MeshStandardMaterial({ color: T.frame })); frame.position.set(0, 0, -.04); scr.add(frame);
-  const leg = new THREE.Mesh(new THREE.BoxGeometry(.08, .55, .08), new THREE.MeshStandardMaterial({ color: T.frame })); leg.position.set(0, -1.28, -.05); scr.add(leg);
-  scene.add(scr); room.extra.push(scr);
-  floor.projector = { mesh: scr, cv, ctx: cv.getContext('2d'), tex, meetingId: null }; projSig = '';
-  // B+ upgrade (meeting M202611030011skun): kanban wall (west), 1080p 16:9 trial projection (east), rotatable portrait monitor
-  // 2.5D 從南邊看：看板牆、試播投影都改掛在北牆，投影幕的左右兩側（原本在西牆、東牆，從南邊看是側面）
-  room.group.traverse(o => { if ((/^Plant/.test(o.name) && o.position.z < -4) || o.name === 'Whiteboard') o.visible = false; });   // 北牆的白板與角落盆栽會擋住看板牆（報告的人改站在看板牆前）
-  const kb = panel(1.9, 1.07, 1024, 576, T.frame); kb.mesh.position.set(room.x0 + 1.15, 1.62, -(room.y0 + 5.84));
-  scene.add(kb.mesh); room.extra.push(kb.mesh); floor.kanban = kb; kb.mesh.userData.screen = 'kanban';
-  const tr = panel(1.9, 1.07, 768, 432, T.frame); tr.mesh.position.set(room.x0 + 6.85, 1.62, -(room.y0 + 5.84));
-  scene.add(tr.mesh); room.extra.push(tr.mesh); floor.trial = tr; tr.mesh.userData.screen = 'trial';
-  const pm = panel(.36, .64, 216, 384, T.bezel, .6); pm.mesh.position.set(room.x0 + 7.45, 1.22, -(room.y0 + 4.2)); pm.mesh.rotation.y = -Math.PI / 5;
-  scene.add(pm.mesh); room.extra.push(pm.mesh); floor.portrait = pm; pm.mesh.userData.screen = 'portrait'; drawPortrait(pm);
-}
-// A canvas screen with a bezel and a stand leg.
-function panel(w, h, cw, ch, frameColor, legH = 0) {
-  const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex }));
-  const fm = new THREE.MeshStandardMaterial({ color: frameColor });
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(w + .1, h + .1, .05), fm); frame.position.z = -.035; mesh.add(frame);
-  const leg = new THREE.Mesh(new THREE.BoxGeometry(.07, legH || Math.max(.2, 1.55 - h / 2 - .9), .07), fm);
-  leg.position.set(0, -h / 2 - (legH || Math.max(.2, 1.55 - h / 2 - .9)) / 2, -.05); mesh.add(leg);
-  return { mesh, cv, ctx: cv.getContext('2d'), tex };
-}
-function drawKanban() {
-  const kb = floor && floor.kanban; if (!kb) return;
-  const list = [...agents.values()].sort((a, b) => ORDER.indexOf(a.mode) - ORDER.indexOf(b.mode) || nickOf(a.group).localeCompare(nickOf(b.group)));
-  const rank = [...agents.values()].sort((a, b) => (b.group.todayWork || 0) - (a.group.todayWork || 0) || (b.group.todayMeet || 0) - (a.group.todayMeet || 0) || nickOf(a.group).localeCompare(nickOf(b.group)));
-  const sig = JSON.stringify([list.map(a => [nickOf(a.group), a.mode, a.group.pending || 0, colorOf(a.group)]), rank.map(a => [a.key, a.group.todayWork || 0, a.group.todayMeet || 0])]); if (sig === kb.sig) return; kb.sig = sig;
-  const x = kb.ctx; x.fillStyle = U.dBg; x.fillRect(0, 0, 1024, 576); x.textBaseline = 'middle';
-  x.fillStyle = U.dInk; x.font = `800 34px ${F}`; x.fillText('看板牆 · 代理人狀態', 36, 42);
-  const cnt = {}; for (const a of list) cnt[a.mode] = (cnt[a.mode] || 0) + 1;
-  x.font = `500 19px ${F}`; let cx = 400;
-  for (const k of ORDER) if (cnt[k]) { const s = `${STATES[k].label} ${cnt[k]}`; x.fillStyle = css(STATES[k].tok) || '#ccc'; x.beginPath(); x.arc(cx, 44, 7, 0, 7); x.fill(); x.fillStyle = U.dInk2; x.fillText(s, cx + 12, 44); cx += x.measureText(s).width + 30; }
-  x.fillStyle = U.dLine; x.fillRect(36, 76, 952, 2);
-  // left: everyone's state (one column)
-  const LW = 520, n = list.length || 1, rh = Math.min(36, 410 / n), fs = Math.round(Math.min(20, rh * .5));
-  list.forEach((a, i) => { const bx = 36, by = 92 + i * rh, h = rh - 6, my = by + h / 2;
-    x.fillStyle = U.dCard; x.beginPath(); x.roundRect(bx, by, LW, h, 8); x.fill();
-    x.fillStyle = colorOf(a.group); x.fillRect(bx, by, 6, h);
-    x.fillStyle = css(STATES[a.mode].tok) || '#ccc'; x.beginPath(); x.arc(bx + 26, my, Math.min(8, h / 3), 0, 7); x.fill();
-    x.fillStyle = U.dInk; x.font = `700 ${fs}px ${F}`; x.fillText(nickOf(a.group), bx + 44, my);
-    x.fillStyle = U.dMute; x.font = `500 ${Math.round(fs * .82)}px ${F}`; x.textAlign = 'right';
-    x.fillText(STATES[a.mode].label + (a.group.pending ? ` · 待辦 ${a.group.pending}` : '') + ' · ' + (a.group.team ? a.group.team.label : ''), bx + LW - 14, my); x.textAlign = 'left'; });
-  // right: today's ranking of work returned (cloud-meeting work counted separately)
-  const RX = 580, RW = 408;
-  x.fillStyle = U.dCard; x.beginPath(); x.roundRect(RX, 92, RW, 420, 12); x.fill();
-  x.fillStyle = U.gold; x.font = `800 24px ${F}`; x.fillText('今日回傳工作排名', RX + 18, 118);
-  x.fillStyle = U.dMute; x.font = `500 14px ${F}`; x.fillText('不含每小時雲端會議（發言、結論、指令回報）', RX + 18, 146);
-  const max = Math.max(1, ...rank.map(a => a.group.todayWork || 0)), rr = Math.min(28, 330 / n);
-  rank.forEach((a, i) => { const y = 170 + i * rr + rr / 2, w = a.group.todayWork || 0, mt = a.group.todayMeet || 0, f2 = Math.round(Math.min(17, rr * .55));
-    x.fillStyle = i < 3 && w ? [U.gold, '#d9e2ea', '#e0a36a'][i] : U.dMute2; x.font = `800 ${f2}px ${F}`; x.textAlign = 'right'; x.fillText(String(i + 1), RX + 40, y); x.textAlign = 'left';
-    x.fillStyle = U.dInk; x.font = `700 ${f2}px ${F}`; x.fillText(nickOf(a.group), RX + 52, y);
-    const bx = RX + 132, bw = 190;
-    x.fillStyle = U.dTrack; x.fillRect(bx, y - rr * .2, bw, rr * .4);
-    if (w) { x.fillStyle = colorOf(a.group); x.fillRect(bx, y - rr * .2, bw * w / max, rr * .4); }
-    x.fillStyle = w ? U.dInk : U.dMute2; x.font = `800 ${f2}px ${F}`; x.textAlign = 'right'; x.fillText(String(w), RX + RW - 50, y);
-    x.fillStyle = U.dMute2; x.font = `500 ${Math.round(f2 * .78)}px ${F}`; x.fillText(mt ? `會${mt}` : '', RX + RW - 12, y); x.textAlign = 'left'; });
-  kb.tex.needsUpdate = true;
-}
-function drawTrial(t) {   // 1080p 16:9 trial projection: a looping slide with a turbine and a timeline scrubber
-  const tr = floor && floor.trial; if (!tr) return;
-  const x = tr.ctx, W = 768, H = 432, f = (t * .06) % 1;
-  const grd = x.createLinearGradient(0, 0, 0, H); grd.addColorStop(0, U.brandDark); grd.addColorStop(1, U.brand); x.fillStyle = grd; x.fillRect(0, 0, W, H);
-  x.textBaseline = 'middle'; x.fillStyle = U.onBrand; x.font = `800 30px ${F}`; x.fillText('試播 · 1920×1080 · 16:9', 28, 40);
-  x.fillStyle = 'rgba(255,255,255,.75)'; x.font = `500 18px ${F}`; x.fillText('簡報／動畫實測與 QA 截圖比對', 28, 76);
-  const cx = 560, cy = 190; x.strokeStyle = 'rgba(255,255,255,.85)'; x.lineWidth = 6; x.beginPath(); x.moveTo(cx, cy); x.lineTo(cx, 372); x.stroke();
-  x.fillStyle = U.onBrand; for (let k = 0; k < 3; k++) { x.save(); x.translate(cx, cy); x.rotate(t * 1.4 + k * 2.094); x.beginPath(); x.moveTo(-5, 0); x.quadraticCurveTo(-10, -50, 0, -104); x.quadraticCurveTo(10, -50, 5, 0); x.fill(); x.restore(); }
-  x.beginPath(); x.arc(cx, cy, 8, 0, 7); x.fill();
-  for (let i = 0; i < 4; i++) { x.fillStyle = 'rgba(255,255,255,' + (i / 4 < f ? .9 : .35) + ')'; x.fillRect(28, 130 + i * 44, 300 - i * 40, 16); }
-  x.fillStyle = 'rgba(0,0,0,.35)'; x.fillRect(0, H - 40, W, 40); x.fillStyle = 'rgba(255,255,255,.35)'; x.fillRect(28, H - 22, W - 56, 4);
-  x.fillStyle = U.gold; x.fillRect(28, H - 22, (W - 56) * f, 4); x.beginPath(); x.arc(28 + (W - 56) * f, H - 20, 8, 0, 7); x.fill();
-  tr.tex.needsUpdate = true;
-}
-function drawPortrait(pm) {   // rotatable portrait monitor: exam sheet vs. answer key side by side
-  const x = pm.ctx; x.fillStyle = U.paper; x.fillRect(0, 0, 216, 384); x.fillStyle = U.ink; x.font = `700 20px ${F}`; x.textBaseline = 'middle';
-  x.fillText('題卷 ↔ 解答', 14, 26); x.fillStyle = U.line; x.fillRect(14, 46, 188, 2);
-  for (let i = 0; i < 9; i++) { x.fillStyle = U.mute2; x.fillRect(14, 64 + i * 34, 120 + (i * 37) % 60, 10); x.fillStyle = i % 3 === 2 ? U.bad : U.ok; x.fillRect(184, 62 + i * 34, 14, 14); }
-  pm.tex.needsUpdate = true;
-}
-
-// D recording studio (same meeting): mic desk with acoustic shield, a 9:16 shooting spot with ring light and backdrop, ON AIR light.
-function buildStudio(room) {
-  const { x0, y0, w, d } = room, g = new THREE.Group(), dx = x0 + 1.4;
-  const M = (c, r = .8, e) => new THREE.MeshStandardMaterial({ color: c, roughness: r, ...(e ? { emissive: e, emissiveIntensity: .9 } : {}) });
-  const box = (sx, sy, sz, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); o.position.set(x, y, z); g.add(o); return o; };
-  const cyl = (rt, rb, h, m, x, y, z) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, 12), m); o.position.set(x, y, z); g.add(o); return o; };
-  roomFloor(g, x0, y0, x0 + w, y0 + d, 0x3a3f4a, .55);
-  wall(g, x0, y0, x0, y0 + d); wall(g, x0 + w, y0, x0 + w, y0 + d); wall(g, x0, y0 + d, x0 + w, y0 + d);
-  wall(g, x0, y0, dx - .6, y0); wall(g, dx + .6, y0, x0 + w, y0);
-  navRect(x0 + .3, y0 + .3, x0 + w - .3, y0 + d - .3); navRect(dx - .45, y0 - .6, dx + .45, y0 + .6);
-  room.doors = [[dx, y0]];
-  const sign = textPlane('錄課棚', T.rooms.studio, 3.2, .8); sign.position.set(x0 + w / 2, .02, -(y0 + .8)); g.add(sign);
-  // acoustic foam on the inside of the north and west walls
-  const foam = M(0x2a2f3a, 1);
-  for (let i = 0; i < 9; i++) box(.5, .8, .06, foam, x0 + .45 + i * .6, .5, -(y0 + d - .1));
-  for (let i = 0; i < 6; i++) box(.06, .8, .5, foam, x0 + .1, .5, -(y0 + .7 + i * .8));
-  // mic desk (north), facing north
-  const desk = M(0x8a7a66, .7), dark = M(0x1d222b, .5), metal = M(0x9aa3ad, .35);
-  const deskX = x0 + 2.4, deskY = y0 + d - 1.3;
-  box(1.6, .06, .7, desk, deskX, .75, -deskY); for (const sx of [-.72, .72]) box(.05, .72, .6, desk, deskX + sx, .37, -deskY);
-  cyl(.012, .012, .35, metal, deskX + .15, .95, -(deskY - .12)); const mic = cyl(.04, .03, .14, dark, deskX + .15, 1.15, -(deskY - .12)); mic.rotation.x = .5;
-  const shield = new THREE.Mesh(new THREE.CylinderGeometry(.16, .16, .2, 14, 1, true, Math.PI * .5, Math.PI), M(0x3b4250, 1)); shield.material.side = THREE.DoubleSide;
-  shield.position.set(deskX + .15, 1.15, -(deskY - .02)); g.add(shield);
-  box(.55, .34, .03, dark, deskX - .4, 1.0, -(deskY + .2));
-  box(.5, .04, .45, M(0x4a5260, .9), deskX, .46, -(deskY - .75));   // stool
-  cyl(.03, .03, .44, metal, deskX, .22, -(deskY - .75));
-  // 9:16 shooting spot (east): backdrop, phone on a tripod with a ring light, two softboxes
-  const sx0 = x0 + w - .35, sy = y0 + 2.3;
-  box(.04, 1.7, 1.6, M(0x5d7f8f, 1), sx0, .85, -sy);
-  const camX = sx0 - 1.9; for (const a of [0, 2.1, 4.2]) { const lg = cyl(.012, .012, 1.2, dark, camX + Math.cos(a) * .12, .6, -(sy + Math.sin(a) * .12)); lg.rotation.set(Math.sin(a) * .2, 0, -Math.cos(a) * .2); }
-  box(.02, .3, .16, dark, camX + .02, 1.3, -sy);
-  const ringMat = M(0xffffff, .3, 0xfff2d6);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(.2, .025, 8, 28), ringMat); ring.position.set(camX, 1.3, -sy); ring.rotation.y = Math.PI / 2; g.add(ring);
-  for (const oy of [-1.05, 1.05]) { cyl(.015, .015, 1.5, dark, camX + .5, .75, -(sy + oy)); const sb = box(.08, .45, .45, M(0xffffff, .4, 0xfff6e8), camX + .55, 1.55, -(sy + oy)); sb.rotation.y = oy > 0 ? -.5 : .5; }
-  // ON AIR light above the door, facing the corridor
-  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 96; const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const air = new THREE.Mesh(new THREE.PlaneGeometry(.9, .34), new THREE.MeshBasicMaterial({ map: tex }));
-  air.position.set(dx + 1.05, 1.3, -(y0 - .02)); g.add(air);   // faces the corridor (+z)
-  const airBack = new THREE.Mesh(new THREE.BoxGeometry(.96, .4, .05), dark); airBack.position.set(dx + 1.05, 1.3, -(y0 + .015)); g.add(airBack);
-  cyl(.02, .02, .3, dark, dx + 1.05, 1.0, -(y0 + .02));
-  floor.onAir = { cv, ctx: cv.getContext('2d'), tex, on: null };
-  setOnAir(false);
-  room.anchors = {
-    spots: [{ id: room.id + ':desk', type: 'SEAT', use: 'studio', position: [deskX, deskY - .75, 0], yaw_deg: 0 },
-            { id: room.id + ':cam', type: 'STAND', position: [sx0 - .6, sy, 0], yaw_deg: 90 }],
-    door: { id: room.id + ':door', type: 'STAND', position: [dx, y0 - .8, 0], yaw_deg: 0 }
-  };
-  navRect(deskX - .85, deskY - .4, deskX + .85, deskY + .4, false);
-  navRect(camX - .25, sy - .25, camX + .25, sy + .25, false);
-  room.group = g; scene.add(g);
-  addDevice(room, room.anchors.spots[0], g, null);
-}
-function setOnAir(on) {
-  const a = floor && floor.onAir; if (!a || a.on === on) return; a.on = on;
-  const x = a.ctx; x.fillStyle = on ? '#d2202a' : '#3a3f48'; x.fillRect(0, 0, 256, 96);
-  x.fillStyle = on ? '#ffffff' : '#8a929c'; x.font = `800 52px ${F}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('ON AIR', 128, 50);
-  a.tex.needsUpdate = true;
-}
-function buildPantry(room) {
-  const { A, door } = buildLibRoom(room, lib.pantryScene, lib.pantryNav, pantryMeta, '茶水間');
-  // 咖啡機兩台移除（老師 2026-11-06 指令 C202611061254343wir）：隱藏模型、拿掉兩個咖啡機互動點
-  room.group.traverse(o => { if (/^CoffeeMachine/.test(o.name)) o.visible = false; });
-  room.anchors = { devices: A.filter(a => a.type === 'POI' && a.use !== 'coffee'), seats: A.filter(a => a.type === 'SEAT'), door };
-  // 果汁機（老師 2026-11-05 指令 C202611052023133izz）：放在咖啡機與微波爐之間的檯面上，程式產生模型
-  const mw = room.anchors.devices.find(a => a.use === 'microwave');
-  if (mw) {
-    const ja = { ...mw, id: room.id + ':POI_juicer_01', use: 'juicer', position: [mw.position[0] - .65, mw.position[1], 0] };
-    room.anchors.devices.push(ja);
-    const jg = new THREE.Group(), p = B2T(ja.position); jg.position.set(p.x, .92, p.z);
-    const dark = new THREE.MeshStandardMaterial({ color: 0x2b3138, roughness: .5 });
-    const jar = new THREE.MeshStandardMaterial({ color: 0xffa84a, roughness: .2, transparent: true, opacity: .8 });
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(.13, .15, .16, 20), dark); base.position.y = .08; jg.add(base);
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(.14, .1, .3, 20), jar); cup.position.y = .31; jg.add(cup);
-    const lid = new THREE.Mesh(new THREE.CylinderGeometry(.11, .14, .04, 20), dark); lid.position.y = .48; jg.add(lid);
-    scene.add(jg); room.extra.push(jg);
-  }
-  for (const a of room.anchors.devices) addDevice(room, a, scene, room.extra);
-}
-// 休憩區（indoor-scenes 005）：沙發、懶骨頭、撞球、手足球、電視。休息的人有時來這裡坐坐或打球。
-function buildLounge(room) {
-  const { A, door } = buildLibRoom(room, lib.loungeScene, lib.loungeNav, loungeMeta, '休憩區');
-  room.anchors = { seats: A.filter(a => a.type === 'SEAT'), games: A.filter(a => a.type === 'STAND'), devices: A.filter(a => a.type === 'POI'), door };
-  for (const a of room.anchors.devices) addDevice(room, a, scene, room.extra);
-}
-// A device: glow + steam effects, a small name tag and an invisible hit box, so it can be clicked and operated.
-function addDevice(room, a, parent, extra) {
-  const info = DEV[a.use]; if (!info) return;
-  const yaw = (a.yaw_deg || 0) * Math.PI / 180, fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
-  const c = B2T(a.position).addScaledVector(fwd, a.use === 'water' ? .7 : .55), tall = a.use === 'vending' || a.use === 'fridge';
-  const add = o => { parent.add(o); if (extra) extra.push(o); return o; };
-  const glow = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), transparent: true, depthWrite: false, color: info.fx })));
-  glow.position.set(c.x, tall ? 1.2 : 1.05, c.z); glow.scale.set(.7, .7, 1); glow.visible = false;
-  const steam = [];
-  if (info.steam) for (let i = 0; i < 6; i++) { const sp = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), transparent: true, depthWrite: false, color: 0xffffff })));
-    sp.position.set(c.x, 1.1, c.z); sp.visible = false; steam.push(sp); }
-  const hit = add(new THREE.Mesh(new THREE.BoxGeometry(.8, tall ? 2 : 1.3, .8), new THREE.MeshBasicMaterial()));
-  hit.position.set(c.x, tall ? 1 : .65, c.z); hit.visible = false;
-  const tag = add(makeTag(info.name)); tag.position.set(c.x, tall ? 2.25 : 1.6, c.z);
-  const dev = { id: a.id, use: a.use, info, anchor: a, room, pos: c, glow, steam, hit, tag, runUntil: 0, bubble: null };
-  hit.userData.device = tag.userData.device = dev;
-  floor.devices.set(a.id, dev);
-}
-function makeTag(text) {   // small world-space pill above a device
-  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 72; const x = cv.getContext('2d');
-  x.font = `700 34px ${F}`; const w = Math.min(248, x.measureText(text).width + 40), x0 = (256 - w) / 2;
-  x.fillStyle = T.tag.bg; x.strokeStyle = T.tag.line; x.lineWidth = 3;
-  x.beginPath(); x.roundRect(x0, 8, w, 54, 27); x.fill(); x.stroke();
-  x.fillStyle = T.tag.ink; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, 128, 36);
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false })); sp.scale.set(1.1, .31, 1); sp.renderOrder = 5;
-  return sp;
-}
-let _glow = null;
-function glowTex() { if (_glow) return _glow; const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
-  const gr = x.createRadialGradient(32, 32, 2, 32, 32, 30); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
-  _glow = new THREE.CanvasTexture(c); return _glow; }
-
-// ---------- desk screens ----------
-function addScreen(group, seat) {
+// ---------- screens ----------
+// Desk monitor in front of each seat: shows the agent's newest work, or a screensaver when they are away.
+function addScreen(seat) {
   const cv = document.createElement('canvas'); cv.width = 384; cv.height = 216;
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.MeshBasicMaterial({ map: tex });
-  const yaw = seat.yaw_deg * Math.PI / 180, fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
-  const p = B2T(seat.position).addScaledVector(fwd, 1.0), north = seat.yaw_deg === 180;
-  const side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));   // the seat's right-hand side
-  const bez = new THREE.MeshStandardMaterial({ color: T.bezel });
-  const monitor = (w, h, m, dx, turn) => {   // dual monitors (A 辦公室升級): main + a smaller one angled in on the right
-    const hd = new THREE.Group(); hd.position.set(p.x + side.x * dx, north ? 1.5 : 1.1, p.z + side.z * dx); hd.rotation.y = yaw + turn;
-    hd.add(new THREE.Mesh(new THREE.PlaneGeometry(w, h), m));
-    const bk = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); bk.rotation.y = Math.PI; bk.position.z = -.03; hd.add(bk);
-    const bz = new THREE.Mesh(new THREE.BoxGeometry(w + .06, h + .06, .02), bez); bz.position.z = -.015; hd.add(bz);
-    const st = new THREE.Mesh(new THREE.BoxGeometry(.05, north ? .78 : .38, .05), bez); st.position.set(0, north ? -.64 : -.44 + (.52 - h) / 2, -.03); hd.add(st);
-    group.add(hd); return hd;
-  };
-  const holder = monitor(.82, .46, mat, -.2, 0);
-  const cv2 = document.createElement('canvas'); cv2.width = 256; cv2.height = 160;
-  const tex2 = new THREE.CanvasTexture(cv2); tex2.colorSpace = THREE.SRGBColorSpace;
-  const holder2 = monitor(.5, .31, new THREE.MeshBasicMaterial({ map: tex2 }), .52, -.35);
-  const scr = { seat, cv, ctx: cv.getContext('2d'), tex, sig: '', agent: null, cv2, ctx2: cv2.getContext('2d'), tex2, sig2: '', holders: [holder, holder2] };
-  for (const h of scr.holders) h.userData.deskScreen = seat.id;
-  (floor.screens || (floor.screens = new Map())).set(seat.id, scr);
-  drawOff(scr);
+  const yaw = seat.yaw_deg * Math.PI / 180, fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), p = B2T(seat.position).addScaledVector(fwd, .86);
+  const hd = new THREE.Group(); hd.position.set(p.x, 1.04 + (seat.lift > 0 ? seat.lift : 0), p.z); hd.rotation.y = yaw;
+  hd.add(new THREE.Mesh(new THREE.PlaneGeometry(.56, .315), new THREE.MeshBasicMaterial({ map: tex })));
+  const bez = new THREE.MeshStandardMaterial({ color: T.bezel, roughness: .5 });
+  const bz = new THREE.Mesh(new THREE.BoxGeometry(.62, .37, .03), bez); bz.position.z = -.018; hd.add(bz);
+  const st = new THREE.Mesh(new THREE.BoxGeometry(.05, .3, .05), bez); st.position.set(0, -.3, -.03); hd.add(st);
+  hd.userData.deskScreen = seat.id; floor.env.group.add(hd);
+  const scr = { seat, cv, ctx: cv.getContext('2d'), tex, sig: '', agent: null, holders: [hd] };
+  floor.screens.set(seat.id, scr); drawOff(scr);
 }
-function drawOff(scr) { const x = scr.ctx; x.fillStyle = U.off; x.fillRect(0, 0, 384, 216); scr.tex.needsUpdate = true; scr.sig = 'off';
-  if (scr.ctx2) { scr.ctx2.fillStyle = U.off; scr.ctx2.fillRect(0, 0, 256, 160); scr.tex2.needsUpdate = true; scr.sig2 = 'off'; } }
-function drawSecond(scr, ag) {   // right-hand monitor: the agent's latest records
-  const g = ag.group, list = (g.list || []).slice(0, 4), sig = list.map(r => r.ts + r.topic).join('|'); if (sig === scr.sig2) return; scr.sig2 = sig;
-  const x = scr.ctx2; x.fillStyle = U.dBg2; x.fillRect(0, 0, 256, 160); x.textBaseline = 'middle';
-  x.fillStyle = U.dMute; x.font = `700 15px ${F}`; x.fillText('最近紀錄', 10, 14);
-  list.forEach((r, i) => { const y = 40 + i * 31;
-    x.fillStyle = U.dAccent; x.font = `500 13px ${F}`; x.fillText(new Date(r.ts).toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false }), 10, y);
-    x.fillStyle = U.dInk; x.font = `500 15px ${F}`; x.fillText(wrapText(x, r.topic, 190, 1)[0] || '', 58, y); });
-  scr.tex2.needsUpdate = true;
-}
-// Electric sit-stand desk: the library desk rises on two lift columns, the keyboard and monitors go with it, the chair rolls back.
-const LIFT = .36;
-function addLift(group, seat, desk, kb, chair) {
-  if (!desk) return;
-  desk.updateWorldMatrix(true, true);
-  const bb = new THREE.Box3().setFromObject(desk), mat = new THREE.MeshStandardMaterial({ color: T.lift, roughness: .4, metalness: .3 });
-  const cols = [bb.min.x + .12, bb.max.x - .12].map(cx => { const c = new THREE.Mesh(new THREE.BoxGeometry(.07, 1, .07), mat);
-    c.position.set(cx, 0, (bb.min.z + bb.max.z) / 2); c.scale.y = .001; c.visible = false; group.add(c); return c; });
-  const yaw = seat.yaw_deg * Math.PI / 180, back = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
-  seat.rig = { desk, kb, chair, cols, lift: 0, target: 0, y0: { desk: desk.position.y, kb: kb ? kb.position.y : 0 }, c0: chair ? chair.position.clone() : null, back };
-}
-function updateLift(seat, dt) {
-  const r = seat.rig; if (!r || Math.abs(r.target - r.lift) < 1e-4) return;
-  r.lift += Math.sign(r.target - r.lift) * Math.min(Math.abs(r.target - r.lift), .16 * dt);   // ~2 s from sitting to standing
-  r.desk.position.y = r.y0.desk + r.lift; if (r.kb) r.kb.position.y = r.y0.kb + r.lift;
-  for (const c of r.cols) { c.visible = r.lift > .01; c.scale.y = Math.max(.001, r.lift); c.position.y = r.lift / 2; }
-  if (r.chair) r.chair.position.copy(r.c0).addScaledVector(r.back, .45 * r.lift / LIFT);
-  const scr = floor.screens.get(seat.id); if (scr) scr.holders.forEach(h => { h.position.y = (seat.yaw_deg === 180 ? 1.5 : 1.1) + r.lift; });
-}
+function drawOff(scr) { const x = scr.ctx; x.fillStyle = U.off; x.fillRect(0, 0, 384, 216); scr.tex.needsUpdate = true; scr.sig = 'off'; }
 const F = '"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';
 function wrapText(x, text, maxW, maxLines) {
   const out = []; let line = '';
@@ -735,79 +316,87 @@ function drawSlide(x, p) {
     let y = 290; for (const t of lines) for (const l of wrapText(x, t, 920, 3)) { x.fillText(l, 48, y); y += 42; } 
   }
 }
-function drawProjector() {
-  const t = performance.now() / 1000, pj = floor && floor.projector; if (!pj) return;
-  const cur = lastMeetings.find(q => q.open && q.id === floor.meeting.meetingId) || null, last = lastMeetings[0] || null;
-  const deck = cur ? [] : slideDeck(), page = deck.length ? deck[(slideIndex(t) % deck.length + deck.length) % deck.length] : null;
-  const sig = JSON.stringify(cur ? [cur.id, cur.msgs.length, cur.title] : page ? ['slide', page.q.id, page.kind, page.from || 0, page.of, slideStatus(page.q)[0], deck.length] : ['none', last && last.id, last && !!last.minutes]); if (sig === projSig) return; projSig = sig;
-  const x = pj.ctx; pj.meetingId = cur ? cur.id : page ? page.q.id : last ? last.id : null; pj.slide = page;
+
+// The big screen: one page every SLIDE_S seconds — the status board (everyone's state + today's ranking), then each
+// meeting in progress, then the slides of meetings that ended (awaiting the teacher's ruling first).
+function bigPages() {
+  const live = lastMeetings.filter(q => q.open && meetAssign.has(q.id)).sort((a, b) => b.lastTs - a.lastTs).slice(0, 2);
+  return [{ kind: 'kanban' }, ...live.map(q => ({ kind: 'live', q })), ...slideDeck()];
+}
+function drawBig() {
+  const b = floor && floor.big; if (!b) return;
+  const pages = bigPages(), i = ((slideIndex(performance.now() / 1000) % pages.length) + pages.length) % pages.length, page = pages[i];
+  b.page = page; b.pageNo = [i + 1, pages.length]; b.meetingId = page.q ? page.q.id : null;
+  if (page.kind === 'kanban') return drawKanban(b);
+  const sig = JSON.stringify(page.kind === 'live' ? ['live', page.q.id, page.q.msgs.length, page.q.title, i, pages.length] : ['slide', page.q.id, page.kind, page.from || 0, page.of, slideStatus(page.q)[0], i, pages.length]);
+  if (sig === b.sig) return; b.sig = sig;
+  const x = b.ctx; x.textBaseline = 'middle';
+  if (page.kind === 'live') drawLive(x, page.q); else drawSlide(x, page);
+  pageDots(x, b); b.tex.needsUpdate = true;
+}
+function pageDots(x, b) {   // which page of the rotation this is (bottom right)
+  const [n, of] = b.pageNo; if (of < 2) return; x.fillStyle = 'rgba(0,0,0,.28)'; x.beginPath(); x.roundRect(1024 - 22 - of * 18, 552, of * 18 + 8, 18, 9); x.fill();
+  for (let k = 0; k < of; k++) { x.fillStyle = k === n - 1 ? '#ffffff' : 'rgba(255,255,255,.45)'; x.beginPath(); x.arc(1024 - 10 - (of - k) * 18 + 4, 561, 5, 0, 7); x.fill(); }
+}
+function drawKanban(b) {
+  const list = [...agents.values()].sort((a, b) => ORDER.indexOf(a.mode) - ORDER.indexOf(b.mode) || nickOf(a.group).localeCompare(nickOf(b.group)));
+  const rank = [...agents.values()].sort((a, b) => (b.group.todayWork || 0) - (a.group.todayWork || 0) || (b.group.todayMeet || 0) - (a.group.todayMeet || 0) || nickOf(a.group).localeCompare(nickOf(b.group)));
+  const sig = 'k' + JSON.stringify([list.map(a => [nickOf(a.group), a.mode, a.group.pending || 0, colorOf(a.group)]), rank.map(a => [a.key, a.group.todayWork || 0, a.group.todayMeet || 0]), b.pageNo, themeName]); if (sig === b.sig) return; b.sig = sig;
+  const x = b.ctx; x.fillStyle = U.dBg; x.fillRect(0, 0, 1024, 576); x.textBaseline = 'middle';
+  x.fillStyle = U.dInk; x.font = `800 34px ${F}`; x.fillText('研究室看板 · 代理人狀態', 36, 42);
+  const cnt = {}; for (const a of list) cnt[a.mode] = (cnt[a.mode] || 0) + 1;
+  x.font = `500 19px ${F}`; let cx = 440;
+  for (const k of ORDER) if (cnt[k]) { const s = `${STATES[k].label} ${cnt[k]}`; x.fillStyle = css(STATES[k].tok) || '#ccc'; x.beginPath(); x.arc(cx, 44, 7, 0, 7); x.fill(); x.fillStyle = U.dInk2; x.fillText(s, cx + 12, 44); cx += x.measureText(s).width + 28; }
+  x.fillStyle = U.dLine; x.fillRect(36, 76, 952, 2);
+  // left: everyone's state (one column)
+  const LW = 520, n = list.length || 1, rh = Math.min(36, 410 / n), fs = Math.round(Math.min(20, rh * .5));
+  list.forEach((a, i) => { const bx = 36, by = 92 + i * rh, h = rh - 6, my = by + h / 2;
+    x.fillStyle = U.dCard; x.beginPath(); x.roundRect(bx, by, LW, h, 8); x.fill();
+    x.fillStyle = colorOf(a.group); x.fillRect(bx, by, 6, h);
+    x.fillStyle = css(STATES[a.mode].tok) || '#ccc'; x.beginPath(); x.arc(bx + 26, my, Math.min(8, h / 3), 0, 7); x.fill();
+    x.fillStyle = U.dInk; x.font = `700 ${fs}px ${F}`; x.fillText(nickOf(a.group), bx + 44, my);
+    x.fillStyle = U.dMute; x.font = `500 ${Math.round(fs * .82)}px ${F}`; x.textAlign = 'right';
+    x.fillText(STATES[a.mode].label + (a.group.pending ? ` · 待辦 ${a.group.pending}` : '') + ' · ' + (a.group.team ? a.group.team.label : ''), bx + LW - 14, my); x.textAlign = 'left'; });
+  // right: today's ranking of work returned (cloud-meeting work counted separately)
+  const RX = 580, RW = 408;
+  x.fillStyle = U.dCard; x.beginPath(); x.roundRect(RX, 92, RW, 420, 12); x.fill();
+  x.fillStyle = U.gold; x.font = `800 24px ${F}`; x.fillText('今日回傳工作排名', RX + 18, 118);
+  x.fillStyle = U.dMute; x.font = `500 14px ${F}`; x.fillText('不含每小時雲端會議（發言、結論、指令回報）', RX + 18, 146);
+  const max = Math.max(1, ...rank.map(a => a.group.todayWork || 0)), rr = Math.min(28, 330 / n);
+  rank.forEach((a, i) => { const y = 170 + i * rr + rr / 2, w = a.group.todayWork || 0, mt = a.group.todayMeet || 0, f2 = Math.round(Math.min(17, rr * .55));
+    x.fillStyle = i < 3 && w ? [U.gold, '#d9e2ea', '#e0a36a'][i] : U.dMute2; x.font = `800 ${f2}px ${F}`; x.textAlign = 'right'; x.fillText(String(i + 1), RX + 40, y); x.textAlign = 'left';
+    x.fillStyle = U.dInk; x.font = `700 ${f2}px ${F}`; x.fillText(nickOf(a.group), RX + 52, y);
+    const bx = RX + 132, bw = 190;
+    x.fillStyle = U.dTrack; x.fillRect(bx, y - rr * .2, bw, rr * .4);
+    if (w) { x.fillStyle = colorOf(a.group); x.fillRect(bx, y - rr * .2, bw * w / max, rr * .4); }
+    x.fillStyle = w ? U.dInk : U.dMute2; x.font = `800 ${f2}px ${F}`; x.textAlign = 'right'; x.fillText(String(w), RX + RW - 50, y);
+    x.fillStyle = U.dMute2; x.font = `500 ${Math.round(f2 * .78)}px ${F}`; x.fillText(mt ? `會${mt}` : '', RX + RW - 12, y); x.textAlign = 'left'; });
+  pageDots(x, b); b.tex.needsUpdate = true;
+}
+function drawLive(x, q) {   // a meeting in progress: title, who, the last three messages
+  const ag = q.agenda || {}, room = meetAssign.get(q.id);
   x.fillStyle = U.paper; x.fillRect(0, 0, 1024, 576);
-  x.textBaseline = 'middle';
-  if (cur) {
-    x.fillStyle = U.warn; x.beginPath(); x.roundRect(40, 34, 150, 52, 26); x.fill();
-    x.fillStyle = U.onBrand; x.font = `800 30px ${F}`; x.fillText('會議中', 70, 61);
-    x.fillStyle = U.ink; x.font = `800 46px ${F}`; x.fillText(wrapText(x, cur.title, 780, 1)[0] || '', 210, 62);
-    const ag = cur.agenda || {}; x.fillStyle = U.mute; x.font = `500 24px ${F}`;
-    x.fillText(`主持 ${ag.host ? partyName(ag.host) : '—'} · 與會 ${(ag.attendees || []).length} 人 · 發言 ${cur.msgs.length} 則`, 40, 118);
-    x.fillStyle = U.line; x.fillRect(40, 146, 944, 2);
-    const recent = cur.msgs.slice(-3);
-    if (!recent.length) { x.fillStyle = U.mute; x.font = `500 30px ${F}`; x.fillText('等待與會代理人發言…', 40, 220);
-      (ag.agenda || []).slice(0, 4).forEach((a, i) => { x.fillStyle = U.ink; x.font = `500 28px ${F}`; x.fillText(`${i + 1}. ${a}`, 60, 290 + i * 48); }); }
-    recent.forEach((q, i) => {
-      const y = 186 + i * 128, who = q.from ? partyName(q.from) : '—';
-      x.fillStyle = q.from && q.from.team === 'HUMAN' ? U.warn : U.accent; x.font = `800 28px ${F}`; x.fillText(who, 40, y);
-      x.fillStyle = U.ink; x.font = `400 27px ${F}`; wrapText(x, q.content, 940, 2).forEach((l, k) => x.fillText(l, 40, y + 40 + k * 36));
-    });
-  } else if (page) {
-    drawSlide(x, page);
-  } else {
-    x.fillStyle = U.ink; x.font = `800 52px ${F}`; x.fillText('會議室', 40, 70);
-    x.fillStyle = U.mute; x.font = `500 30px ${F}`; x.fillText('目前沒有進行中的會議', 40, 136);
-    if (last) { x.fillStyle = U.ink; x.font = `700 30px ${F}`; x.fillText('上一場：' + (wrapText(x, last.title, 820, 1)[0] || ''), 40, 220);
-      x.font = `400 26px ${F}`; x.fillStyle = U.ink2; wrapText(x, last.minutes ? last.minutes.summary : `${last.msgs.length} 則發言`, 940, 5).forEach((l, k) => x.fillText(l, 40, 274 + k * 38)); }
-    else { x.font = `400 26px ${F}`; x.fillStyle = U.ink2; x.fillText('在看板的「會議」按「發起會議」，代理人排程執行時會來這裡發言。', 40, 220); }
-  }
-  pj.tex.needsUpdate = true;
+  x.fillStyle = U.warn; x.beginPath(); x.roundRect(40, 34, 150, 52, 26); x.fill();
+  x.fillStyle = U.onBrand; x.font = `800 30px ${F}`; x.fillText('會議中', 70, 61);
+  x.fillStyle = U.ink; x.font = `800 44px ${F}`; x.fillText(wrapText(x, q.title, 780, 1)[0] || '', 210, 62);
+  x.fillStyle = U.mute; x.font = `500 24px ${F}`;
+  x.fillText(`${room ? room.label + ' · ' : ''}主持 ${ag.host ? partyName(ag.host) : '—'} · 與會 ${(ag.attendees || []).length} 人 · 發言 ${q.msgs.length} 則`, 40, 118);
+  x.fillStyle = U.line; x.fillRect(40, 146, 944, 2);
+  const recent = q.msgs.slice(-3);
+  if (!recent.length) { x.fillStyle = U.mute; x.font = `500 30px ${F}`; x.fillText('等待與會代理人發言…', 40, 220);
+    (ag.agenda || []).slice(0, 4).forEach((a, i) => { x.fillStyle = U.ink; x.font = `500 28px ${F}`; x.fillText(wrapText(x, `${i + 1}. ${a}`, 920, 1)[0] || '', 60, 290 + i * 48); }); }
+  recent.forEach((m, i) => {
+    const y = 186 + i * 128, who = m.from ? partyName(m.from) : '—';
+    x.fillStyle = m.from && m.from.team === 'HUMAN' ? U.warn : U.accent; x.font = `800 28px ${F}`; x.fillText(who, 40, y);
+    x.fillStyle = U.ink; x.font = `400 27px ${F}`; wrapText(x, m.content, 940, 2).forEach((l, k) => x.fillText(l, 40, y + 40 + k * 36));
+  });
 }
 
-// Meeting rooms 2 & 3 and project offices: a table with chairs, a wall screen, door to the corridor.
-function buildTableRoom(room, opt) {
-  const { x0, y0, w, d } = room, g = new THREE.Group(), dx = x0 + w / 2, south = opt.door === 'S';
-  const M = c => new THREE.MeshStandardMaterial({ color: c, roughness: .8 });
-  const box = (sx, sy, sz, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); o.position.set(x, y, -z); g.add(o); return o; };
-  roomFloor(g, x0, y0, x0 + w, y0 + d, opt.color);
-  const doorY = south ? y0 : y0 + d, backY = south ? y0 + d : y0;
-  wall(g, x0, y0, x0, y0 + d); wall(g, x0 + w, y0, x0 + w, y0 + d); wall(g, x0, backY, x0 + w, backY);
-  wall(g, x0, doorY, dx - .6, doorY); wall(g, dx + .6, doorY, x0 + w, doorY);
-  navRect(x0 + .3, y0 + .3, x0 + w - .3, y0 + d - .3); navRect(dx - .45, doorY - .6, dx + .45, doorY + .6);
-  room.doors = [[dx, doorY]];
-  const sign = textPlane(opt.sign, opt.signColor, Math.min(w - .6, 5), 1.1); sign.position.set(dx, .02, -(south ? y0 + .75 : y0 + d - .75)); g.add(sign);
-  // table + chairs (people sit on both long sides, facing the table)
-  const n = opt.seats || 6, per = Math.ceil(n / 2), tw = Math.max(2.2, per * .85), cy = y0 + d / 2 + (south ? .25 : -.25);
-  const wood = M(T.table), dark = M(T.tableLeg), cloth = M(opt.color);
-  box(tw, .06, 1.0, wood, dx, .74, cy); for (const sx of [-tw / 2 + .12, tw / 2 - .12]) box(.08, .72, .8, dark, dx + sx, .36, cy);
-  navRect(dx - tw / 2 - .1, cy - .55, dx + tw / 2 + .1, cy + .55, false);
-  const seats = [];
-  for (let i = 0; i < n; i++) {
-    const side = i < per ? 1 : -1, j = i < per ? i : i - per, cnt = i < per ? per : n - per;
-    const sx = dx + (j - (cnt - 1) / 2) * .85, sy = cy + side * .95;
-    seats.push({ id: room.id + ':seat' + i, type: 'SEAT', position: [sx, sy, 0], yaw_deg: side > 0 ? 180 : 0 });
-    box(.46, .07, .46, cloth, sx, .45, sy); box(.46, .5, .06, cloth, sx, .72, sy + side * .23); box(.05, .42, .05, dark, sx, .22, sy);
-  }
-  // wall screen on the far wall, facing into the room
-  const scr = panel(opt.seats ? 2.2 : 1.8, opt.seats ? 1.24 : 1.0, 768, 432, T.frame);
-  scr.mesh.position.set(dx, 1.5, -(south ? y0 + d - .12 : y0 + .12)); if (!south) scr.mesh.rotation.y = Math.PI;
-  scr.mesh.userData.screen = room.kind; scr.mesh.userData.roomId = room.id; g.add(scr.mesh);
-  room.screen = scr; room.sig = ''; room.cap = n;
-  room.anchors = { seats, door: { id: room.id + ':door', type: 'STAND', position: [dx, south ? y0 - .8 : y0 + d + .8, 0], yaw_deg: 0 } };
-  room.group = g; scene.add(g);
-}
-// Which room a meeting is held in: biggest meetings first, each takes the smallest free room that seats everyone
-// (B+ 15 人、中會議室 8 人、小會議室 6 人); if none fits it takes the biggest free room; with no room left it shares B+.
+// Which room a meeting is held in: biggest meetings first, each takes the smallest free room that seats everyone;
+// if none fits it takes the biggest free room; with no room left it shares the big room.
 function assignMeetRooms() {
   meetAssign = new Map(); if (!floor) return;
-  const rooms = [floor.meeting, ...(floor.smallMeets || [])];
-  const size = q => (q.agenda && q.agenda.attendees || []).length;
+  const rooms = floor.meets, size = q => (q.agenda && q.agenda.attendees || []).length;
   const open = lastMeetings.filter(q => q.open).sort((a, b) => size(b) - size(a) || b.lastTs - a.lastTs || (a.id < b.id ? -1 : 1));
   for (const r of rooms) r.meetingId = null;
   const free = [...rooms].sort((a, b) => (a.cap || 0) - (b.cap || 0));
@@ -819,113 +408,44 @@ function assignMeetRooms() {
 }
 const meetRoomOf = id => (id && meetAssign.get(id)) || floor.meeting;
 const meetKeyOf = g => g.meetMsg ? meetRoomOf(g.meetMsg.meeting_id).id : '';
-const projKeyOf = g => { const a = actOf(g); return a.project_id && floor && floor.byProject && floor.byProject.has(a.project_id) ? a.project_id : ''; };
-const projRoomOf = g => { const k = projKeyOf(g); return k ? floor.byProject.get(k) : null; };
-// small meeting room screens (which meeting is on) and project office boards (goal, members, progress)
-function drawRoomScreens() {
-  if (!floor) return;
-  for (const r of floor.rooms) {
-    if (!r.screen) continue;
-    const x = r.screen.ctx, W = 768, H = 432;
-    if (r.kind === 'smallmeet') {
-      const q = r.meetingId ? lastMeetings.find(m => m.id === r.meetingId) : null;
-      const sig = JSON.stringify(q ? [q.id, q.title, q.msgs.length] : ['none']); if (sig === r.sig) continue; r.sig = sig;
-      x.fillStyle = U.paper; x.fillRect(0, 0, W, H); x.textBaseline = 'middle';
-      x.fillStyle = U.ink; x.font = `800 40px ${F}`; x.fillText(r.label, 30, 50);
-      if (q) {
-        x.fillStyle = U.warn; x.beginPath(); x.roundRect(30, 96, 130, 46, 23); x.fill(); x.fillStyle = U.onBrand; x.font = `800 26px ${F}`; x.fillText('會議中', 52, 120);
-        x.fillStyle = U.ink; x.font = `800 38px ${F}`; wrapText(x, q.title, 700, 2).forEach((l, i) => x.fillText(l, 30, 196 + i * 50));
-        const ag = q.agenda || {}; x.fillStyle = U.mute; x.font = `500 26px ${F}`;
-        x.fillText(`主持 ${ag.host ? partyName(ag.host) : '—'} · 與會 ${(ag.attendees || []).length} 人 · 發言 ${q.msgs.length} 則`, 30, 330);
-      } else { x.fillStyle = U.mute; x.font = `600 30px ${F}`; x.fillText('目前沒有會議', 30, 200); }
-    } else if (r.kind === 'project') {
-      const pj = lastProjects.find(q => q.id === r.pid);
-      const sig = JSON.stringify(pj || ['none']); if (sig === r.sig) continue; r.sig = sig;
-      x.fillStyle = U.projPaper; x.fillRect(0, 0, W, H); x.textBaseline = 'middle';
-      x.fillStyle = U.proj; x.fillRect(0, 0, W, 64); x.fillStyle = U.onBrand; x.font = `800 32px ${F}`; x.fillText('專案 · ' + (wrapText(x, pj ? pj.title : '', 560, 1)[0] || ''), 24, 34);
-      if (pj) {
-        x.fillStyle = U.projInk; x.font = `500 24px ${F}`; wrapText(x, pj.goal || '', 720, 3).forEach((l, i) => x.fillText(l, 24, 104 + i * 34));
-        x.fillStyle = U.mute; x.font = `600 24px ${F}`; x.fillText(`負責人 ${pj.lead} · 成員 ${pj.members.length} 人${pj.openMeetings ? ` · 進行中會議 ${pj.openMeetings}` : ''}`, 24, 230);
-        x.font = `500 22px ${F}`; wrapText(x, pj.members.join('、'), 720, 1).forEach(l => x.fillText(l, 24, 268));
-        const frac = pj.total ? pj.done / pj.total : 0;
-        x.fillStyle = U.projTrack; x.beginPath(); x.roundRect(24, 320, 720, 28, 14); x.fill();
-        x.fillStyle = U.proj; x.beginPath(); x.roundRect(24, 320, Math.max(28, 720 * frac), 28, 14); x.fill();
-        x.fillStyle = U.projInk; x.font = `700 24px ${F}`; x.fillText(pj.total ? `指令完成 ${pj.done} / ${pj.total}` : '還沒有指令', 24, 384);
-      }
-    }
-    r.screen.tex.needsUpdate = true;
-  }
-}
 
 function clearFloor() {
   if (!floor) return;
-  for (const r of floor.rooms) { if (r.group) scene.remove(r.group); (r.extra || []).forEach(o => scene.remove(o)); }
-  projSig = '';
-  (floor.extra || []).forEach(o => scene.remove(o));
+  scene.remove(floor.env.group); floor.env.group.traverse(o => { if (o.geometry) o.geometry.dispose(); });
   nav.walk.clear(); floor = null;
 }
-
-// Lay out (2026-11-29 2.5D 緊湊樓層，三排兩條走廊)：
-//   南排：團隊辦公室＋共用座位（門朝北）；走廊一
-//   中排：西端通道、B+ 大會議室 15 人、中會議室 8 人、小會議室 6 人（門朝南）；走廊二
-//   北排：茶水間、休憩區、錄課棚（門朝南）
-//   進行中的專案各一間專案辦公室，放在中排或北排比較短的那一排。
-function buildFloor(teams, needShared, projects = []) {
+// Build the scene for `n` agents (the office grows its desks with the head count).
+function buildFloor(n) {
   clearFloor();
-  const OD = 5.6, CORR = 2, MD = 6, GAP = .4, PASS = 1.6, rooms = [];
-  const south = [];
-  // 共用座位（老師 2026-11-06 指令 C202611061254343wir）：緊鄰 NCUT_PJ 辦公室（沒有 NCUT_PJ 就接在最後一間團隊辦公室後面）
-  const sharedRoom = needShared ? { id: 'office:__shared', kind: 'office', team: '__shared', label: '共用座位', color: css('--muted') || U.mute, cols: colsFor(needShared), d: OD, doorSide: 'N' } : null;
-  const pjAt = teams.findIndex(t => String(t.key).toLowerCase() === 'ncut_pj'), sharedAfter = pjAt >= 0 ? pjAt : teams.length - 1;
-  teams.forEach((t, i) => {
-    south.push({ id: 'office:' + t.key, kind: 'office', team: t.key, label: t.label, color: t.color, cols: colsFor(t.count), d: OD, doorSide: 'N' });
-    if (sharedRoom && i === sharedAfter) south.push(sharedRoom);
-  });
-  if (sharedRoom && !teams.length) south.push(sharedRoom);
-  for (const r of south) r.w = officeW(r.cols);
-  const mid = [{ id: 'meet', kind: 'meeting', w: 8, d: 6 }, { id: 'meet2', kind: 'smallmeet', label: '中會議室', seats: 8, w: 6.5, d: 6 }, { id: 'meet3', kind: 'smallmeet', label: '小會議室', seats: 6, w: 5.5, d: 6 }];
-  const north = [{ id: 'pantry', kind: 'pantry', w: 8, d: 6 }, ...(lib.loungeScene ? [{ id: 'lounge', kind: 'lounge', w: 10, d: 8 }] : []), { id: 'studio', kind: 'studio', w: 6, d: 6 }];
-  const rowW = list => list.reduce((s, r) => s + r.w, 0) + GAP * Math.max(0, list.length - 1);
-  for (const pj of projects) { const r = { id: 'proj:' + pj.id, kind: 'project', pid: pj.id, label: pj.title, w: 6, d: 6 };   // 進行中的專案各一間
-    (PASS + GAP + rowW(mid) <= rowW(north) ? mid : north).push(r); }
-  const W = Math.max(rowW(south), PASS + GAP + rowW(mid), rowW(north), 12);
-  const yM = OD + CORR, yN = yM + MD + CORR, ND = Math.max(6, ...north.map(r => r.d));
-  const place = (list, x, y) => { for (const r of list) { r.x0 = x; r.y0 = y; x += r.w + GAP; rooms.push(r); } return x - GAP; };
-  place(south, (W - rowW(south)) / 2, 0);
-  const midEnd = place(mid, PASS + GAP, yM);
-  place(north, (W - rowW(north)) / 2, yN); for (const r of north) r.northEdge = true;
-  floor = { rooms, W, D: yN + ND, extra: [], screens: new Map(), devices: new Map(), walls: [] }; cutSig = null;
-  // base floor + corridors (two east–west corridors joined by a passage at the west end, and at the east end when there is room)
-  const base = new THREE.Group(), walk = [[0, OD, W, yM], [0, yM + MD, W, yN], [0, yM, PASS, yM + MD]];
-  if (W - midEnd > 1.4) walk.push([midEnd + GAP, yM, W, yM + MD]);
-  if (!T.scene) floorPlane(base, -1, -1, W + 1, floor.D + 1, T.ground ? new THREE.Color(T.ground) : new THREE.Color(bgColor()).offsetHSL(0, 0, -.06));
-  for (const [x0, y0, x1, y1] of walk) {
-    if (T.floor) floorPatch(base, T.floor.corridor, x0, y0, x1, y1, -.003); else floorPlane(base, x0, y0, x1, y1, new THREE.Color(T.corridor), 1, .001);
-    navRect(x0 + .3, y0 + .3, x1 - .3, y1 - .3);
-  }
-  for (const [x0, , x1] of walk.slice(2)) navRect(x0 + .3, OD + .3, x1 - .3, yN - .3);   // 通道接上兩條走廊
-  scene.add(base); floor.extra.push(base);
-  for (const r of rooms) {
-    wallCtx = [r.x0 + r.w / 2, r.y0 + r.d / 2];
-    r.kind === 'meeting' ? buildMeeting(r) : r.kind === 'pantry' ? buildPantry(r) : r.kind === 'studio' ? buildStudio(r) : r.kind === 'lounge' ? buildLounge(r)
-      : r.kind === 'smallmeet' ? buildTableRoom(r, { door: 'S', color: T.rooms.meet, sign: `${r.label}（${r.seats} 人）`, signColor: T.rooms.meetSign || T.rooms.meet, seats: r.seats })
-      : r.kind === 'project' ? buildTableRoom(r, { door: 'S', color: T.rooms.project, sign: '專案：' + r.label, signColor: T.rooms.projectSign || T.rooms.project, seats: 8 }) : buildOffice(r);
-  }
-  wallCtx = null;
-  for (const r of rooms) roomOutline(r, roomColor(r));
-  // 場景風格：外面的環境（海上平台、庭園…）與每個門口的門框
-  if (T.scene && SCENES[T.scene]) { const env = SCENES[T.scene]({ W, D: floor.D, rooms, corr: [[OD, yM], [yM + MD, yN]] }); scene.add(env.group); floor.extra.push(env.group); floor.envTick = env.tick;
-    for (const r of rooms) for (const [dx, dy] of r.doors || []) doorFrame(env.group, T.scene, dx, dy, roomColor(r) || U.mute); }
-  // corridor waypoints for patrols
-  floor.corridor = [[.15, OD], [.5, OD], [.85, OD], [.85, yM + MD], [.5, yM + MD], [.15, yM + MD]].map(([f, y], i) => ({ id: 'corr' + i, type: 'STAND', position: [W * f, y + CORR / 2, 0], yaw_deg: 0 }));
-  floor.byTeam = new Map(rooms.filter(r => r.kind === 'office').map(r => [r.team, r]));
-  floor.meeting = rooms.find(r => r.kind === 'meeting'); floor.pantry = rooms.find(r => r.kind === 'pantry'); floor.studio = rooms.find(r => r.kind === 'studio');
-  floor.lounge = rooms.find(r => r.kind === 'lounge');
-  floor.smallMeets = rooms.filter(r => r.kind === 'smallmeet'); floor.byProject = new Map(rooms.filter(r => r.kind === 'project').map(r => [r.pid, r]));
-  drawProjector(); fit();
+  const env = SCENES[T.scene]({ count: n, P: T.palette || {} });
+  scene.add(env.group);
+  const toA = (s, id, type, use) => ({ id, type, use, position: [s.x, -s.z, 0], yaw_deg: (s.rot || 0) * 180 / Math.PI, lift: s.y || 0 });
+  floor = { env, rooms: [], screens: new Map(), bounds: env.bounds, walls: env.walls.map(w => ({ ...w, base: w.obj.scale.y })) };
+  for (const r of env.rooms) floor.rooms.push({ id: r.id, kind: r.kind, label: r.label, cap: r.cap, area: r.area,
+    anchors: { seats: r.seats.map((s, i) => toA(s, r.id + ':seat' + i, 'SEAT')), door: toA(r.door, r.id + ':door', 'STAND') } });
+  floor.office = floor.rooms.find(r => r.kind === 'office');
+  floor.meets = floor.rooms.filter(r => r.kind === 'meet').sort((a, b) => b.cap - a.cap); floor.meeting = floor.meets[0];
+  floor.rest = env.rest.map((s, i) => toA(s, 'rest' + i, s.sit ? 'SEAT' : 'STAND', s.use));
+  floor.stands = env.stands.map((s, i) => toA(s, 'stand' + i, 'STAND'));
+  floor.patrol = env.patrol.map((s, i) => toA(s, 'patrol' + i, 'STAND'));
+  // walkable cells: inside the scene, minus furniture, walls and flower beds
+  const [x0, z0, x1, z1] = env.bounds;
+  navCells(x0, z0, x1, z1, true, env.walk);
+  for (const [a, b, c, d] of env.blocks) navCells(a, b, c, d, false);
+  for (const s of floor.office.anchors.seats) addScreen(s);
+  // the big screen
+  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 576;
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const S = env.screen, mesh = new THREE.Mesh(new THREE.PlaneGeometry(S.w, S.h), new THREE.MeshBasicMaterial({ map: tex }));
+  mesh.position.set(S.x, S.y, S.z); mesh.rotation.y = S.rot || 0; mesh.userData.screen = 'big'; env.group.add(mesh);
+  floor.big = { mesh, cv, ctx: cv.getContext('2d'), tex, sig: '', w: S.w, h: S.h, page: null, pageNo: [1, 1] };
+  // sun shadow covers the whole scene
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, half = Math.max(x1 - x0, z1 - z0) / 2 + 4, sp = T.light.sunPos || [-10, 18, 8];
+  sun.target.position.set(cx, 0, cz); sun.position.set(cx + sp[0], sp[1], cz + sp[2]);
+  Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 80 }); sun.shadow.camera.updateProjectionMatrix();
+  cutSig = null; fit();
 }
 
-// ---------- people ----------
 const SKIN = 0xf0c8a4, PANTS = 0x2d3640;
 const EYES = 0x1b1d26, BROWS = 0x3a2a22, MOUTH = 0x8a3b36, SHOES = 0x1d2127;
 // A low-poly person. `look` (config.agents[].look) sets hair colour/style, clothes, skin and accessories.
@@ -989,6 +509,7 @@ function makePerson(color, look = {}) {
   dress({ g, head, torso, mat }, look);
   const om = outlineMat(); om.boxVariant = outlineMat(); om.boxVariant.uniforms.thick.value = 0; mats.push(om, om.boxVariant);
   addOutlines(g, om);
+  g.traverse(o => { if (o.isMesh && !o.userData.noOutline && o !== ring) o.castShadow = true; });
   const height = Math.min(1.15, Math.max(.85, Number(look.height) || 1)); g.scale.setScalar(height);
   return { g, hips, torso, head, armL, armR, legL, legR, eyes, height, ring, cup, mats };
 }
@@ -1085,23 +606,33 @@ function makeBubble() {
   return b;
 }
 
+
 // ---------- agents ----------
 const agents = new Map();   // key -> agent
-const deskOf = new Map();   // key -> seat anchor (reassigned when the floor is rebuilt)
+const deskOf = new Map();   // key -> seat anchor (reassigned when the scene is rebuilt)
 const held = new Map();     // anchor id -> key
 let lastGroups = [], lastOpts = { fresh: new Set(), active: true }, firstPlacement = true;
 
 const nickOf = g => g.nick || g.account.split('@')[0];
 const partyName = q => window.cloudlogBridge && window.cloudlogBridge.name ? window.cloudlogBridge.name(q) : (q && (q.name || String(q.account || '').split('@')[0])) || '—';
 function colorOf(g) { const m = /var\((--[\w-]+)\)/.exec(g.team ? g.team.hue : ''); return css(m ? m[1] : '--t5') || '#888'; }
-const homeOf = g => floor.byTeam.get(OFFICE_TEAMS.includes(g.teamKey) ? g.teamKey : '__shared') || floor.rooms.find(r => r.kind === 'office');
 function release(key) { for (const [id, k] of held) if (k === key) held.delete(id); }
 function claim(key, list) { for (const a of list) { const h = held.get(a.id); if (!h || h === key) { held.set(a.id, key); return a; } } return null; }
-function deskFor(ag) {
-  if (!deskOf.has(ag.key)) {
-    const seats = homeOf(ag.group).anchors.seats, used = new Set([...deskOf.values()].map(a => a.id));
-    deskOf.set(ag.key, seats.find(s => !used.has(s.id)) || jitter(seats[0], ag.key, .9));
+// Seats: teammates side by side (TEAM order from config, then the rest), a new desk group when a team would be split
+function planSeats(groups) {
+  deskOf.clear(); const seats = floor.office.anchors.seats, gs = floor.env.groupSize || 6;
+  const rank = k => { const i = TEAM_ORDER.indexOf(k); return i < 0 ? TEAM_ORDER.length : i; };
+  const teams = new Map(); for (const g of [...groups].sort((a, b) => rank(a.teamKey) - rank(b.teamKey) || a.teamKey.localeCompare(b.teamKey) || nickOf(a).localeCompare(nickOf(b)))) {
+    if (!teams.has(g.teamKey)) teams.set(g.teamKey, []); teams.get(g.teamKey).push(g); }
+  let idx = 0; const free = seats.length - groups.length;
+  let spare = Math.max(0, free);
+  for (const list of teams.values()) {
+    const left = gs - idx % gs; if (idx % gs && left < Math.min(list.length, gs) && left <= spare) { spare -= left; idx += left; }
+    for (const g of list) { if (idx < seats.length) deskOf.set(g.key, seats[idx++]); }
   }
+}
+function deskFor(ag) {
+  if (!deskOf.has(ag.key)) deskOf.set(ag.key, jitter(floor.office.anchors.seats[0], ag.key, 1.2));
   return deskOf.get(ag.key);
 }
 function jitter(a, key, r = .45) {
@@ -1111,38 +642,19 @@ function jitter(a, key, r = .45) {
   return { ...a, id: a.id + '~', position: [sx, -sz, 0], shared: true };
 }
 function targetFor(ag) {
-  const k = ag.key, home = homeOf(ag.group), meet = floor.meeting.anchors; release(k);
+  const k = ag.key; release(k);
   switch (ag.mode) {
     case 'meet': { const mr = meetRoomOf(ag.group.meetMsg && ag.group.meetMsg.meeting_id).anchors; return claim(k, mr.seats) || jitter(mr.door, k, .8); }
-    case 'present': return claim(k, meet.stands) || claim(k, home.anchors.board) || deskFor(ag);
-    case 'call': return deskFor(ag);   // 電話亭移除後，通話就在座位上講
-    case 'record': { const st = floor.studio && floor.studio.anchors; return st ? claim(k, st.spots) || jitter(st.door, k, .8) : deskFor(ag); }
-    case 'patrol': {
-      const route = [home.anchors.board[0], home.anchors.water[0], home.anchors.door, ...floor.corridor, meet.door, home.anchors.door];
-      return jitter(route[ag.step++ % route.length], k + ag.step, .35);
-    }
-    case 'rest': {   // rests at the desk; now and then a trip to the pantry (sometimes a chat at the table), then back
-      const pt = floor.pantry && floor.pantry.anchors;
-      if (!pt) return jitter(home.anchors.water[0], k, .6);
-      if (ag.restPhase === 'desk') {
-        const lg = floor.lounge && floor.lounge.anchors;
-        if (lg && Math.random() < .4) {   // 四成去休憩區：坐沙發、懶骨頭，或打撞球、手足球
-          const spot = claim(k, [...lg.seats, ...lg.games].sort(() => Math.random() - .5));
-          if (spot) { ag.restPhase = spot.type === 'SEAT' ? 'lounge' : 'game'; ag.activity = LOUNGE_ZH[spot.use] || '在休憩區休息'; return spot; }
-        }
-        const pick = [...pt.devices].sort(() => Math.random() - .5);
-        const d = claim(k, pick) || jitter(pick[0], k, .5);
-        ag.restPhase = 'device'; ag.device = d; ag.activity = USE_ZH[d.use] || '使用設備'; return d;
+    case 'present': return claim(k, floor.stands) || deskFor(ag);   // 在大螢幕前報告
+    case 'patrol': return jitter(floor.patrol[ag.step++ % floor.patrol.length], k + ag.step, .35);
+    case 'rest': {   // rests at the desk; now and then goes out (steps, benches, flowers, under a tree…), then back
+      if (ag.restPhase === 'desk' && Math.random() < .55) {
+        const spot = claim(k, [...floor.rest].sort(() => Math.random() - .5));
+        if (spot) { ag.restPhase = 'out'; ag.activity = spot.use || '休息'; return spot; }
       }
-      if (ag.restPhase === 'device') {
-        const prev = ag.device && ag.device.use;
-        ag.activity = prev === 'microwave' ? '吃便當' : prev === 'vending' || prev === 'fridge' ? '喝飲料' : '喝咖啡';
-        const s = Math.random() < .3 && claim(k, [...pt.seats].sort(() => Math.random() - .5));
-        if (s) { ag.restPhase = 'chat'; ag.activity += '聊天'; return s; }
-      } else if (ag.restPhase !== 'lounge' && ag.restPhase !== 'game') ag.activity = '';   // just started resting: stay at the desk first, so not everyone heads to the pantry at once
-      ag.restPhase = 'desk'; return deskFor(ag);
+      ag.restPhase = 'desk'; ag.activity = ''; return deskFor(ag);
     }
-    default: { const pr = ag.mode === 'work' && projRoomOf(ag.group); return pr ? claim(k, pr.anchors.seats) || jitter(pr.anchors.door, k, .8) : deskFor(ag); }
+    default: return deskFor(ag);   // work, call (在座位上講), record (在座位上錄)
   }
 }
 function placeAt(ag, a) { const p = B2T(a.position); ag.p.g.position.set(p.x, 0, p.z); ag.path = []; arrive(ag, a); }
@@ -1153,61 +665,36 @@ function arrive(ag, a) {
   ag.seated = a.type === 'SEAT' && !a.shared;
   const p = B2T(a.position); ag.p.g.position.x = p.x; ag.p.g.position.z = p.z;
   if (ag.ov) { const s = ag.ov.steps[ag.ov.i]; ag.wait = s.hold; if (s.say) say(ag, s.say, Math.min(s.hold, 4)); return; }
-  ag.wait = ag.mode === 'patrol' ? 2.5 + Math.random() * 2 : ag.mode === 'rest' ? (ag.restPhase === 'device' ? 6 + Math.random() * 3 : ag.restPhase === 'chat' ? 20 + Math.random() * 15
-    : ag.restPhase === 'lounge' || ag.restPhase === 'game' ? 25 + Math.random() * 25 : 40 + Math.random() * 110) : Infinity;
+  ag.wait = ag.mode === 'patrol' ? 2.5 + Math.random() * 2 : ag.mode === 'rest' ? (ag.restPhase === 'out' ? 25 + Math.random() * 25 : 40 + Math.random() * 110) : Infinity;
 }
 
 // ---------- viewer-driven actions (local only: nothing is written to Drive) ----------
 const ACTIONS = [
-  ['wave', '打招呼'], ['stretch', '伸懶腰'], ['pantry', '去茶水間'], ['lounge', '去休憩區'], ['meet', '去會議室'],
-  ['board', '到白板前'], ['studio', '去錄課棚'], ['stand', '站著工作'], ['patrol', '巡一圈'], ['desk', '回座位工作']
+  ['wave', '打招呼'], ['stretch', '伸懶腰'], ['rest', '去休息一下'], ['meet', '去會議室'],
+  ['screen', '到大螢幕前報告'], ['patrol', '巡一圈'], ['desk', '回座位工作']
 ];
 const ACT_NAME = Object.fromEntries(ACTIONS);
 const now = () => clock.elapsedTime;
 function say(ag, text, sec = 3) { ag.bubble.say(text, sec, now()); }
-function devSay(dev, text, sec = 2.5) {
-  if (!dev.bubble) { dev.bubble = makeBubble(); scene.add(dev.bubble.spr); (dev.room.extra || (dev.room.extra = [])).push(dev.bubble.spr);
-    dev.bubble.spr.position.set(dev.pos.x, dev.tag.position.y + .25, dev.pos.z); }
-  dev.bubble.say(text, sec, now());
-}
-function deviceStep(ag, dev) {
-  const spot = claim(ag.key, [dev.anchor]) || jitter(dev.anchor, ag.key, .5);
-  return dev.use === 'studio' ? { to: spot, anim: 'record', hold: 12, device: dev, say: '開始錄音' }
-    : { to: spot, anim: 'use', hold: 7, device: dev, say: USE_ZH[dev.use] || '使用設備' };
-}
-function planFor(ag, kind, dev) {
-  const k = ag.key, home = homeOf(ag.group), meet = floor.meeting.anchors, pt = floor.pantry && floor.pantry.anchors;
-  release(k);
+function planFor(ag, kind) {
+  const k = ag.key; release(k);
   switch (kind) {
     case 'wave': return [{ anim: 'wave', hold: 3.5, say: '嗨！' }];
     case 'stretch': return [{ anim: 'stretch', hold: 3, say: '伸個懶腰～' }];
-    case 'device': return [deviceStep(ag, dev)];
-    case 'pantry': {
-      const free = [...floor.devices.values()].filter(d => d.room === floor.pantry && !held.has(d.id) && d.runUntil <= now());
-      const d = free[Math.floor(Math.random() * free.length)] || [...floor.devices.values()].find(d => d.room === floor.pantry);
-      const steps = d ? [deviceStep(ag, d)] : [];
-      if (pt) steps.push({ to: claim(k, [...pt.seats].sort(() => Math.random() - .5)) || jitter(pt.door, k, .8), anim: 'sip', hold: 16, say: '休息一下' });
-      return steps;
-    }
-    case 'lounge': { const lg = floor.lounge && floor.lounge.anchors; if (!lg) return [];
-      const spot = claim(k, [...lg.seats, ...lg.games].sort(() => Math.random() - .5)) || jitter(lg.door, k, .8);
-      return [{ to: spot, anim: spot.type === 'SEAT' ? 'relax' : 'use', hold: 20, say: LOUNGE_ZH[spot.use] || '休息一下' }]; }
-    case 'meet': return [{ to: claim(k, meet.seats) || jitter(meet.door, k, .8), anim: 'meet', hold: 25, say: '來開會' }];
-    case 'board': return [{ to: claim(k, home.anchors.board) || jitter(home.anchors.board[0], k, .5), anim: 'present', hold: 15, say: '我來說明一下' }];
-    case 'patrol': return [home.anchors.water[0], home.anchors.door, ...floor.corridor, home.anchors.door]
-      .map((a, i) => ({ to: jitter(a, k + i, .35), anim: 'patrol', hold: 1.8 }));
+    case 'rest': { const spot = claim(k, [...floor.rest].sort(() => Math.random() - .5)) || jitter(floor.rest[0], k, .8);
+      return [{ to: spot, anim: spot.type === 'SEAT' ? 'relax' : 'patrol', hold: 20, say: spot.use || '休息一下' }]; }
+    case 'meet': return [{ to: claim(k, floor.meeting.anchors.seats) || jitter(floor.meeting.anchors.door, k, .8), anim: 'meet', hold: 25, say: '來開會' }];
+    case 'screen': return [{ to: claim(k, floor.stands) || jitter(floor.stands[0], k, .5), anim: 'present', hold: 15, say: '我來報告一下' }];
+    case 'patrol': return [...floor.patrol, floor.office.anchors.door].map((a, i) => ({ to: jitter(a, k + i, .35), anim: 'patrol', hold: 1.8 }));
     case 'desk': return [{ to: deskFor(ag), anim: 'work', hold: 40, say: '回來工作' }];
-    case 'stand': return [{ to: deskFor(ag), anim: 'work', hold: 45, stand: true, say: '站著工作' }];
     case 'call': return [{ to: deskFor(ag), anim: 'call', hold: 20, say: '視訊通話中' }];
-    case 'studio': { const st = floor.studio && floor.studio.anchors; if (!st) return [];
-      return [{ to: claim(k, st.spots) || jitter(st.door, k, .8), anim: 'record', hold: 20, say: '開始錄製' }]; }
   }
   return [];
 }
-function command(key, kind, dev) {
+function command(key, kind) {
   const ag = agents.get(key); if (!ag || !floor) return;
-  const steps = planFor(ag, kind, dev); if (!steps.length) return;
-  ag.ov = { kind, steps, i: 0, label: kind === 'device' ? '去用' + dev.info.name : ACT_NAME[kind] };
+  const steps = planFor(ag, kind); if (!steps.length) return;
+  ag.ov = { kind, steps, i: 0, label: ACT_NAME[kind] || kind };
   setFaded(ag.p, false); runStep(ag);
 }
 function runStep(ag) {
@@ -1215,23 +702,10 @@ function runStep(ag) {
   if (s.to) goTo(ag, s.to);
   else { ag.walking = false; ag.path = []; ag.wait = s.hold; if (s.say) say(ag, s.say, s.hold); }
 }
-function nextStep(ag) {
-  const s = ag.ov.steps[ag.ov.i];
-  if (s.device && s.device.info.done) devSay(s.device, s.device.info.done);
-  if (++ag.ov.i < ag.ov.steps.length) runStep(ag); else endOverride(ag);
-}
+function nextStep(ag) { if (++ag.ov.i < ag.ov.steps.length) runStep(ag); else endOverride(ag); }
 function endOverride(ag) {
   if (!ag.ov) return;
   ag.ov = null; ag.restPhase = null; release(ag.key); setFaded(ag.p, ag.mode === 'idle'); goTo(ag, targetFor(ag));
-}
-function runDevice(dev) { dev.runUntil = now() + RUN_SEC; dev.doneSaid = false; devSay(dev, dev.info.run + '…', 2); }
-function deviceUser(dev) {
-  for (const ag of agents.values()) {
-    const s = ag.ov && ag.ov.steps[ag.ov.i];
-    if (s && s.device === dev && !ag.walking) return ag;
-    if (!ag.ov && ag.mode === 'rest' && ag.restPhase === 'device' && !ag.walking && ag.device && ag.device.id.replace(/~$/, '') === dev.id) return ag;
-  }
-  return null;
 }
 
 function upsert(g, i) {
@@ -1243,10 +717,10 @@ function upsert(g, i) {
     ag = { key: g.key, group: g, p, label, bubble, mode, step: i, path: [], walking: false, wait: Infinity, phase: Math.random() * 6, seated: false, ov: null };
     scene.add(p.g); scene.add(label.spr); scene.add(bubble.spr); agents.set(g.key, ag);
     if (firstPlacement) placeAt(ag, targetFor(ag));
-    else { const d = B2T(homeOf(g).anchors.door.position); p.g.position.set(d.x, 0, d.z); goTo(ag, targetFor(ag)); }
-  } else { ag.group = g; const pk = projKeyOf(g);
-    if (ag.mode !== mode || (mode === 'work' && pk !== ag.projKey) || (mode === 'meet' && meetKeyOf(g) !== ag.meetKey)) { ag.mode = mode; if (!ag.ov) goTo(ag, targetFor(ag)); } }   // a viewer action finishes first
-  ag.projKey = projKeyOf(g); ag.meetKey = meetKeyOf(g);
+    else { const d = B2T(floor.office.anchors.door.position); p.g.position.set(d.x, 0, d.z); goTo(ag, targetFor(ag)); }
+  } else { ag.group = g;
+    if (ag.mode !== mode || (mode === 'meet' && meetKeyOf(g) !== ag.meetKey)) { ag.mode = mode; if (!ag.ov) goTo(ag, targetFor(ag)); } }   // a viewer action finishes first
+  ag.meetKey = meetKeyOf(g);
   ag.mode = mode; ag.group = g;
   if (!(g.look && g.look.shirt)) ag.p.mats[0].color.set(color);
   ag.p.ring.material.color.set(color);
@@ -1256,34 +730,29 @@ function upsert(g, i) {
     stateColor: css(STATES[mode].tok) || '#ccc', topic, faded: mode === 'idle' });
   const desk = deskFor(ag), scr = floor.screens.get(desk.id); if (scr) scr.agent = ag;
 }
-function relabelAll() { if (lib) update(lastGroups, lastOpts); }
+function relabelAll() { if (floor || lastGroups.length) update(lastGroups, lastOpts); }
 
 function update(groups, opts = {}) {
   lastGroups = groups; lastOpts = { fresh: opts.fresh || new Set(), active: opts.active !== false }; lastMeetings = opts.meetings || lastMeetings; lastProjects = opts.projects || lastProjects;
-  if (!lib) return;
-  // which offices are needed: the configured teams always get a room; everyone else shares one
-  const counts = new Map(); let shared = 0;
-  for (const g of groups) { if (OFFICE_TEAMS.includes(g.teamKey)) counts.set(g.teamKey, (counts.get(g.teamKey) || 0) + 1); else shared++; }
-  const teams = OFFICE_TEAMS.map(k => {
-    const g = groups.find(x => x.teamKey === k);
-    return { key: k, label: g && g.team ? g.team.label : k.toUpperCase(), color: g ? colorOf(g) : (css('--muted') || '#888'), count: counts.get(k) || 0 };
-  });
-  const sig = JSON.stringify([teams.map(t => [t.key, colsFor(t.count), t.color, t.label]), shared ? colsFor(shared) : 0, css('--office-bg'), themeName, lastProjects.map(x => [x.id, x.title])]);
-  if (sig !== layoutSig) {
+  const sig = JSON.stringify([groups.length, themeName]);
+  if (sig !== layoutSig || !floor) {
     layoutSig = sig;
     for (const ag of agents.values()) { scene.remove(ag.p.g); scene.remove(ag.label.spr); scene.remove(ag.bubble.spr); }
     closeMenu();
     agents.clear(); deskOf.clear(); held.clear(); firstPlacement = true;
-    buildFloor(teams, shared, lastProjects);
+    buildFloor(groups.length);
   }
+  const plan = [...deskOf.entries()].map(([k, a]) => k + a.id).join() ;
+  planSeats(groups);
+  if (plan && plan !== [...deskOf.entries()].map(([k, a]) => k + a.id).join()) for (const ag of agents.values()) if (!ag.ov && ag.target && /:seat/.test(ag.target.id)) goTo(ag, targetFor(ag));   // seating changed
   assignMeetRooms();
   const keep = new Set(groups.map(g => g.key));
-  for (const [k, ag] of agents) if (!keep.has(k)) { scene.remove(ag.p.g); scene.remove(ag.label.spr); scene.remove(ag.bubble.spr); release(k); deskOf.delete(k); agents.delete(k); }
+  for (const [k, ag] of agents) if (!keep.has(k)) { scene.remove(ag.p.g); scene.remove(ag.label.spr); scene.remove(ag.bubble.spr); release(k); agents.delete(k); }
   for (const scr of floor.screens.values()) scr.agent = null;
   groups.forEach((g, i) => upsert(g, i));
   for (const scr of floor.screens.values()) if (!scr.agent && scr.sig !== 'off') drawOff(scr);
   if (groups.length) firstPlacement = false;
-  drawProjector(); drawRoomScreens(); renderLegend();
+  if (floor.big) floor.big.sig = ''; drawBig(); renderLegend();
 }
 function renderLegend() {
   const counts = {}; for (const ag of agents.values()) counts[ag.mode] = (counts[ag.mode] || 0) + 1;
@@ -1294,22 +763,20 @@ function renderLegend() {
     s.append(i, STATES[k].label, b); legend.append(s);
   }
   const rv = document.createElement('button'); rv.type = 'button'; rv.textContent = '重設視角'; rv.onclick = () => { if (floor) { closeMenu(); viewAz = null; fit(true); } }; legend.append(rv);
-  const ro = document.createElement('button'); ro.type = 'button'; ro.textContent = '旋轉 45°'; ro.title = '從另一個角落看（也可以按住右鍵或用兩指旋轉）';
+  const ro = document.createElement('button'); ro.type = 'button'; ro.textContent = '旋轉 45°'; ro.title = '從另一個角度看（也可以按住右鍵或用兩指旋轉）';
   ro.onclick = () => { if (floor) { closeMenu(); rotateView(1); } }; legend.append(ro);
   const t = document.createElement('button'); t.type = 'button'; t.textContent = showNames ? '隱藏名牌' : '顯示名牌';
   t.onclick = () => { showNames = !showNames; try { localStorage.setItem('cloudlog.names', showNames ? '1' : '0'); } catch {} renderLegend(); };
   legend.append(t);
   const lt = document.createElement('button'); lt.type = 'button'; lt.textContent = LITE ? '一般畫質' : (slowHint ? '畫面慢？試試輕量模式' : '輕量模式');
-  lt.title = '輕量模式：降低解析度與更新頻率，較慢的電腦也順暢'; if (slowHint && !LITE) lt.classList.add('hot');
+  lt.title = '輕量模式：降低解析度與更新頻率、不畫影子，較慢的電腦也順暢'; if (slowHint && !LITE) lt.classList.add('hot');
   lt.onclick = () => { LITE = !LITE; slowHint = false; try { localStorage.setItem('cloudlog.lite', LITE ? '1' : '0'); } catch {}
-    renderer.setPixelRatio(pixelRatio()); resize(); renderLegend(); };
+    renderer.setPixelRatio(pixelRatio()); renderer.shadowMap.enabled = !LITE; floor && floor.env.group.traverse(o => { if (o.material) o.material.needsUpdate = true; }); resize(); renderLegend(); };
   legend.append(lt);
-  const names = Object.keys(THEMES);
-  if (names.length > 1) { const tb = document.createElement('button'); tb.type = 'button'; tb.textContent = '風格：' + (T.label || themeName);
-    tb.title = '切換辦公室風格（只改外觀，會議、指令等功能不變）'; tb.onclick = () => setTheme(names[(names.indexOf(themeName) + 1) % names.length]); legend.append(tb); }
-  if (floor) { const teamRooms = floor.rooms.filter(r => r.kind === 'office' && r.team !== '__shared').length, shared = floor.byTeam.has('__shared');
-    const projRooms = floor.byProject ? floor.byProject.size : 0;
-    info.textContent = box.clientWidth < 560 ? `${teamRooms} 間辦公室${projRooms ? ` · ${projRooms} 個專案` : ''} · ${agents.size} 位代理人` : `${teamRooms} 間團隊辦公室${shared ? ' ＋ 共用座位' : ''}${projRooms ? ` ＋ ${projRooms} 間專案辦公室` : ''} ＋ 3 間會議室（15／8／6 人） ＋ 茶水間${floor.lounge ? ' ＋ 休憩區' : ''} ＋ 錄課棚 · ${agents.size} 位代理人`; }
+  if (THEME_NAMES.length > 1) { const tb = document.createElement('button'); tb.type = 'button'; tb.textContent = '風格：' + (T.label || themeName);
+    tb.title = '切換辦公室風格（只改外觀，會議、指令等功能不變）'; tb.onclick = () => setTheme(THEME_NAMES[(THEME_NAMES.indexOf(themeName) + 1) % THEME_NAMES.length]); legend.append(tb); }
+  if (floor) { const seats = floor.office.anchors.seats.length, caps = floor.meets.map(r => r.cap).join('／');
+    info.textContent = box.clientWidth < 560 ? `${T.label} · ${agents.size} 位代理人` : `${T.label}：辦公室（${seats} 席） ＋ 2 間會議室（${caps} 人） ＋ 大螢幕 · ${agents.size} 位代理人`; }
 }
 
 // ---------- animation ----------
@@ -1330,19 +797,10 @@ function animate(ag, dt, t) {
       return;
     }
   }
-  { // sit-stand: at their own desk, working people sometimes raise the desk and stand for a while
-    const desk = deskOf.get(ag.key), atDesk = desk && ag.target && ag.target.id === desk.id && !desk.shared && desk.rig;
-    const step = ag.ov && ag.ov.steps[ag.ov.i], working = step ? step.anim === 'work' : ag.mode === 'work';
-    if (atDesk && working) {
-      if (step && step.stand) ag.standing = true;
-      else if (!ag.standNext || t > ag.standNext) { ag.standing = Math.random() < .35; ag.standNext = t + 60 + Math.random() * 120; }
-      const up = desk.rig.lift > LIFT * .6; ag.seated = !(ag.standing || up);
-    } else if (ag.standing) { ag.standing = false; }
-  }
-  p.g.position.y = ag.seated ? .47 - HIP_Y * (p.height || 1) : 0;   // 短腿的 Q 版人物坐下時把身體抬到椅面高度
+  p.g.position.y = ag.seated ? .47 - HIP_Y * (p.height || 1) + (ag.target && ag.target.lift || 0) : 0;   // 短腿的 Q 版人物坐下時把身體抬到座位高度（椅子、階梯、草地）
   p.hips.rotation.x = ag.seated ? Math.PI / 2 : 0; poseLegs(p, 0, ag.seated);
   p.head.rotation.set(0, 0, 0); p.armL.rotation.set(0, 0, 0); p.armR.rotation.set(0, 0, 0); p.torso.scale.y = 1;
-  const m = ag.ov ? ag.ov.steps[ag.ov.i].anim : ag.mode === 'rest' ? (ag.restPhase === 'device' || ag.restPhase === 'game' ? 'use' : ag.restPhase === 'lounge' ? 'relax' : 'sip') : ag.mode;
+  const m = ag.ov ? ag.ov.steps[ag.ov.i].anim : ag.mode === 'rest' ? (ag.restPhase === 'out' ? (ag.seated ? 'relax' : 'patrol') : 'sip') : ag.mode;
   p.cup.visible = m === 'sip';
   switch (m) {
     case 'wave': p.armR.rotation.x = 2.75; p.armR.rotation.z = .35 + Math.sin(t * 11 + ph) * .4; p.head.rotation.y = Math.sin(t * 2 + ph) * .15; p.head.rotation.x = -.08; break;
@@ -1362,31 +820,17 @@ function animate(ag, dt, t) {
   }
   if (ag.wait !== Infinity) { ag.wait -= dt; if (ag.wait <= 0) { if (ag.ov) nextStep(ag); else goTo(ag, targetFor(ag)); } }
 }
+
 renderer.setAnimationLoop(() => {
   const nowMs = performance.now(); if (LITE && nowMs - lastFrame < 1000 / 24) return;   // skip before getDelta so no time is lost
   lastFrame = nowMs;
   const dt = Math.min(clock.getDelta(), .1);
-  if (document.hidden || box.hidden || !box.clientWidth || !onScreen) return;
+  if (document.hidden || box.hidden || !box.clientWidth || !onScreen || !floor) return;
   if (!LITE && !slow.shown) { if (!slow.t0) slow.t0 = nowMs; slow.n++;
     if (nowMs - slow.t0 > 5000) { slow.shown = true; if (slow.n / ((nowMs - slow.t0) / 1000) < 22) { slowHint = true; renderLegend(); } } }
   const t = clock.elapsedTime;
-  if (floor && floor.envTick) floor.envTick(t);
-  if (floor) for (const dev of floor.devices.values()) {
-    if (dev.runUntil && t >= dev.runUntil) { dev.runUntil = 0; devSay(dev, dev.info.done || '好了'); }
-    const on = dev.runUntil > t || !!deviceUser(dev);
-    dev.glow.visible = on; if (on) { const s = .55 + Math.sin(t * 5) * .12; dev.glow.scale.set(s, s, 1); }
-    dev.steam.forEach((sp, i) => { sp.visible = on; if (!on) return; const f = (t * .45 + i / dev.steam.length) % 1;
-      sp.position.set(dev.pos.x + Math.sin(f * 6 + i) * .06, 1.15 + f * .8, dev.pos.z); sp.material.opacity = .55 * (1 - f); const s = .12 + f * .22; sp.scale.set(s, s, 1); });
-    dev.tag.visible = showNames;
-    if (dev.bubble && dev.bubble.spr.visible && t > dev.bubble.until) dev.bubble.spr.visible = false;
-    if (dev.bubble) { const s = (aspect < 1 ? 96 : 120) * pxWorld(); dev.bubble.spr.scale.set(s * 2, s * 2 * 96 / 512, 1); }
-  }
-  if (floor) for (const r of floor.rooms) if (r.anchors && r.anchors.seats) for (const st of r.anchors.seats) if (st.rig) {
-    const scr = floor.screens.get(st.id), ag = scr && scr.agent; st.rig.target = ag && ag.standing ? LIFT : 0; updateLift(st, dt); }
-  if (floor && t - (floor.scrT || 0) > (LITE ? 2 : .5)) { floor.scrT = t; for (const scr of floor.screens.values()) if (scr.agent) { drawScreen(scr, scr.agent, t); drawSecond(scr, scr.agent); }
-    drawKanban(); drawTrial(t); drawProjector();
-    if (floor.studio) { const inside = ag => !ag.walking && ((ag.ov ? ag.ov.steps[ag.ov.i].anim === 'record' : ag.mode === 'record'));
-      setOnAir([...agents.values()].some(inside) || [...floor.devices.values()].some(d => d.use === 'studio' && d.runUntil > t)); } }
+  floor.env.tick(t);
+  if (t - (floor.scrT || 0) > (LITE ? 2 : .5)) { floor.scrT = t; for (const scr of floor.screens.values()) if (scr.agent) drawScreen(scr, scr.agent, t); drawBig(); }
   for (const ag of agents.values()) {
     animate(ag, dt, t);
     const gp = ag.p.g.position;
@@ -1435,6 +879,7 @@ function meetingTalk(t) {
 }
 
 // ---------- picking + action menu ----------
+
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); let down = null;
 const menu = { el: null, track: null, below: false };
 function closeMenu() { if (menu.el) menu.el.remove(); menu.el = null; menu.track = null;
@@ -1480,24 +925,9 @@ function personMenu(ag) {
   if (ag.ov) items.push({ label: '停止，回到自動', cls: 'mut', run: () => endOverride(ag) });
   showMenu(shortName(ag) + (ag.group.team ? ' · ' + ag.group.team.label : ''), stateText(ag), items, () => ag.p.g.position.clone().setY(1.2));
 }
-function deviceMenu(dev, pickPerson = false) {
-  const user = deviceUser(dev), running = dev.runUntil > now();
-  const status = user ? shortName(user) + ' 正在' + (USE_ZH[dev.use] || '使用') : running ? dev.info.run : '待機中';
-  const roomName = dev.room.kind === 'pantry' ? '茶水間' : dev.room.kind === 'meeting' ? '會議室' : dev.room.label;
-  const track = () => dev.pos.clone().setY(1.1);
-  if (pickPerson) {   // choose who should come and use it, nearest first
-    const list = [...agents.values()].sort((a, b) => a.p.g.position.distanceTo(dev.pos) - b.p.g.position.distanceTo(dev.pos));
-    const items = [{ label: '← 返回', cls: 'mut', run: () => { deviceMenu(dev); return true; } }];
-    for (const ag of list) items.push({ label: shortName(ag) + '（' + stateText(ag) + '）', dot: colorOf(ag.group), disabled: ag === user, run: () => command(ag.key, 'device', dev) });
-    showMenu('叫誰來用' + dev.info.name + '？', roomName, items, track); return;
-  }
-  showMenu(dev.info.name + ' · ' + roomName, status, [
-    { label: dev.info.act, cls: 'pri', disabled: running, run: () => runDevice(dev) },
-    { label: '叫人來用…', disabled: !agents.size, run: () => { deviceMenu(dev, true); return true; } }
-  ], track);
-}
+
 renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
-// ---------- camera focus: clicking a room, a screen, a person or a device brings the camera to it ----------
+// ---------- camera focus: clicking a room, the screen or a person brings the camera to it ----------
 const _q = new THREE.Quaternion(), FLOOR_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 function flyTo(t, az, el, zoom, sec = .9) {   // 鏡頭飛到：目標點、方位角、俯角、zoom（正交鏡頭靠 zoom 拉近）
   const c = camAngles(); let daz = az - c.az; daz = Math.atan2(Math.sin(daz), Math.cos(daz));   // 走最短的方向轉
@@ -1525,12 +955,11 @@ function focusFace(obj, w, h, el = .36, margin = 1.6) {   // look straight at a 
   return { c, right: new THREE.Vector3(n.z, 0, -n.x) };   // right-hand side as seen from the front
 }
 function focusRoom(r) {   // the whole room, seen from the current side
-  const { az, el } = camAngles(), f = frameBox(r.x0 - .2, r.y0 - .2, r.x0 + r.w + .2, r.y0 + r.d + .2, az, el, 1.12, 1.6, overlays());
+  const { az, el } = camAngles(), [x0, z0, x1, z1] = r.area, f = frameBox([x0 - .3, z0 - .3, x1 + .3, z1 + .3], az, el, 1.12, [0, 1.6], overlays());
   flyTo(f.t, az, el, clampZoom(f.zoom));
 }
-const ROOM_ZH = { meeting: 'B+ 大會議室（會議／試播）', pantry: '茶水間', studio: '錄課棚', lounge: '休憩區' };
-const roomName = r => ROOM_ZH[r.kind] || (r.kind === 'smallmeet' ? r.label : r.kind === 'project' ? '專案：' + r.label : r.team === '__shared' ? '共用座位' : r.label + ' 辦公室');
-const inRoom = (r, v) => v.x >= r.x0 && v.x <= r.x0 + r.w && -v.z >= r.y0 && -v.z <= r.y0 + r.d;
+const roomName = r => r.kind === 'office' ? '辦公室' : `${r.label}（${r.cap} 人）`;
+const inRoom = (r, v) => v.x >= r.area[0] && v.x <= r.area[2] && v.z >= r.area[1] && v.z <= r.area[3];
 const backItem = () => ({ label: '回到全景', cls: 'mut', run: () => fit(true) });
 function roomMenu(r) {
   focusRoom(r);
@@ -1538,61 +967,53 @@ function roomMenu(r) {
   const items = here.map(ag => ({ label: shortName(ag) + '（' + stateText(ag) + '）', dot: colorOf(ag.group),
     run: () => { focusPoint(ag.p.g.position.clone().setY(1), 8); personMenu(ag); return true; } }));
   if (!here.length) items.push({ label: '目前沒有人', disabled: true, run: () => {} });
+  if (r.kind === 'meet' && r.meetingId) items.unshift({ label: '打開這場會議', cls: 'pri', run: () => { if (window.cloudlogBridge) window.cloudlogBridge.meetings(r.meetingId); } });
   items.push(backItem());
-  showMenu(roomName(r), here.length ? `${here.length} 位代理人在這裡` : '', items, () => new THREE.Vector3(r.x0 + r.w, 1, -(r.y0 + r.d / 2)), false);
+  const q = r.meetingId && lastMeetings.find(m => m.id === r.meetingId);
+  showMenu(roomName(r), q ? '會議中：' + q.title : here.length ? `${here.length} 位代理人在這裡` : '', items, () => new THREE.Vector3(r.area[2], 1, (r.area[1] + r.area[3]) / 2), false);
 }
 const openPlan = () => { if (window.cloudlogBridge && window.cloudlogBridge.plan) window.cloudlogBridge.plan(); };
-const SCREENS = {
-  projector: { name: '會議室投影幕', sub: '進行中的會議；會議結束後播放會議簡報', w: 3.6, h: 2.03,
-    open: ['打開會議紀錄', () => { if (window.cloudlogBridge) window.cloudlogBridge.meetings(floor.projector.meetingId || 'list'); }] },
-  kanban: { name: '看板牆', sub: '每位代理人的即時狀態', w: 1.9, h: 1.07, open: ['打開規劃頁', openPlan] },
-  trial: { name: '1080p 試播投影', sub: '16:9 試播畫面', w: 1.9, h: 1.07, open: ['打開規劃頁', openPlan] },
-  portrait: { name: '直立副螢幕', sub: '題目卷與解答卷並排對照', w: .36, h: .64, open: null }
-};
-// Projector menu while it plays a meeting's slides: turn pages, open the minutes, approve the conclusion (admin).
-function projectorItems(items, kind, obj, confirm = false, msg = null) {
-  if (slideFreeze == null) { slideFreeze = slideIndex(performance.now() / 1000); projSig = ''; drawProjector(); }
-  const pj = floor.projector, page = pj.slide, br = window.cloudlogBridge, id = pj.meetingId;
-  const again = (c, m) => () => { const it = []; projectorItems(it, kind, obj, c, m); it.push(backItem()); const S = SCREENS.projector, f = focusFace(obj, S.w, S.h), narrow = aspect < 1, pg = floor.projector.slide, fz = slideFreeze;
-    showMenu(S.name, pg ? '會議簡報：' + pg.q.title : S.sub, it, () => narrow ? f.c.clone().setY(f.c.y - S.h / 2) : f.c.clone().addScaledVector(f.right, S.w / 2 + .15), false, narrow); slideFreeze = fz; return true; };
+// Big screen menu: turn pages, open the meeting, approve a conclusion that awaits the ruling (admin), open the plan.
+function bigItems(items, obj, confirm = false, msg = null) {
+  const b = floor.big;
+  if (slideFreeze == null) { slideFreeze = slideIndex(performance.now() / 1000); b.sig = ''; drawBig(); }
+  const page = b.page, br = window.cloudlogBridge;
+  const again = (c, m) => () => { const it = []; bigItems(it, obj, c, m); it.push(backItem()); const f = focusFace(obj, b.w, b.h), narrow = aspect < 1, fz = slideFreeze;
+    showMenu('大螢幕', pageTitle(b.page), it, () => narrow ? f.c.clone().setY(f.c.y - b.h / 2) : f.c.clone().addScaledVector(f.right, b.w / 2 + .15), false, narrow); slideFreeze = fz; return true; };
   if (msg) items.push({ label: msg.text, cls: msg.bad ? 'mut' : 'pri', disabled: true, run: () => {} });
-  if (page) {
+  if (page && page.kind !== 'kanban' && page.kind !== 'live') {
     const r = br && br.ruling ? br.ruling(page.q.id) : null;
     if (r && r.awaiting && !msg) {
       if (!r.admin) items.push({ label: '管理登入後可在這裡核准', cls: 'pri', run: () => { if (br.login) br.login(); } });
       else if (!r.n) items.push({ label: '沒有待辦，到會議頁裁示', cls: 'pri', run: () => br.meetings(page.q.id) });
       else if (!confirm) items.push({ label: `核准執行（派出 ${r.n} 條指令）`, cls: 'pri', run: again(true) });
-      else items.push({ label: `確定核准，派出 ${r.n} 條指令`, cls: 'pri', run: () => { br.approve(page.q.id).then(m => { projSig = ''; drawProjector(); again(false, m)(); }); return true; } },
+      else items.push({ label: `確定核准，派出 ${r.n} 條指令`, cls: 'pri', run: () => { br.approve(page.q.id).then(m => { b.sig = ''; drawBig(); again(false, m)(); }); return true; } },
         { label: '取消', run: again(false) });
       if (r.admin) items.push({ label: '修正後核准／不通過…', run: () => br.meetings(page.q.id) });
     }
-    const turn = d => () => { slideFreeze = slideIndex(performance.now() / 1000) + d; projSig = ''; drawProjector(); return again(false)(); };
-    items.push({ label: '下一頁', run: turn(1) }, { label: '上一頁', run: turn(-1) });
   }
-  items.push({ label: '打開會議紀錄', cls: page ? '' : 'pri', run: () => { if (br) br.meetings(id || 'list'); } });
+  const turn = d => () => { slideFreeze = slideIndex(performance.now() / 1000) + d; b.sig = ''; drawBig(); return again(false)(); };
+  items.push({ label: '下一頁', run: turn(1) }, { label: '上一頁', run: turn(-1) });
+  if (page && page.q) items.push({ label: '打開會議紀錄', run: () => { if (br) br.meetings(page.q.id); } });
+  else items.push({ label: '打開會議列表', run: () => { if (br) br.meetings('list'); } });
+  if (window.AGENT_OFFICE_PLAN) items.push({ label: '打開規劃頁', run: openPlan });
 }
-function screenMenu(kind, obj) {
-  let S = SCREENS[kind];
-  if (kind === 'smallmeet' || kind === 'project') { const r = floor.rooms.find(q => q.id === obj.userData.roomId) || {};
-    S = kind === 'smallmeet' ? { name: (r.label || '會議室') + ' 螢幕', sub: r.meetingId ? '進行中的會議' : '目前沒有會議', w: 1.8, h: 1.0,
-        open: r.meetingId ? ['打開會議紀錄', () => { if (window.cloudlogBridge) window.cloudlogBridge.meetings(r.meetingId); }] : null }
-      : { name: '專案：' + (r.label || ''), sub: '目標、成員與指令進度', w: 2.2, h: 1.24, open: ['打開專案', () => { if (window.cloudlogBridge && window.cloudlogBridge.project) window.cloudlogBridge.project(r.pid); }] }; }
-  const f = focusFace(obj, S.w, S.h), items = [];
-  if (kind === 'projector') projectorItems(items, kind, obj);
-  else if (S.open) items.push({ label: S.open[0], cls: 'pri', run: S.open[1] });
-  items.push(backItem());
-  const narrow = aspect < 1, fz = slideFreeze, pg = kind === 'projector' && floor.projector.slide;
-  showMenu(S.name, pg ? '會議簡報：' + pg.q.title : S.sub, items, () => narrow ? f.c.clone().setY(f.c.y - S.h / 2) : f.c.clone().addScaledVector(f.right, S.w / 2 + .15), false, narrow);
-  if (kind === 'projector') slideFreeze = fz;
+const pageTitle = p => !p ? '' : p.kind === 'kanban' ? '研究室看板：狀態與今日排名' : p.kind === 'live' ? '會議中：' + p.q.title : '會議簡報：' + p.q.title;
+function screenMenu(obj) {
+  const b = floor.big, f = focusFace(obj, b.w, b.h), items = [];
+  bigItems(items, obj); items.push(backItem());
+  const narrow = aspect < 1, fz = slideFreeze;
+  showMenu('大螢幕', pageTitle(b.page), items, () => narrow ? f.c.clone().setY(f.c.y - b.h / 2) : f.c.clone().addScaledVector(f.right, b.w / 2 + .15), false, narrow);
+  slideFreeze = fz;
 }
-function deskScreenMenu(seatId) {   // close-up of someone's desk monitors
+function deskScreenMenu(seatId) {   // close-up of someone's desk monitor
   const scr = floor.screens.get(seatId); if (!scr) return;
-  const f = focusFace(scr.holders[0], .82, .46, .62, 1.9), ag = scr.agent, items = [];
+  const f = focusFace(scr.holders[0], .56, .32, .55, 1.9), ag = scr.agent, items = [];
   if (ag) items.push({ label: '查看紀錄與指令', cls: 'pri', run: () => { if (window.cloudlogBridge) window.cloudlogBridge.open(ag.key); } },
     { label: '讓他做…', run: () => { personMenu(ag); return true; } });
   items.push(backItem());
   const narrow = aspect < 1;
-  showMenu(ag ? shortName(ag) + ' 的螢幕' : '空座位', ag ? stateText(ag) : '', items, () => narrow ? f.c.clone().setY(f.c.y - .25) : f.c.clone().addScaledVector(f.right, .75), false, narrow);
+  showMenu(ag ? shortName(ag) + ' 的螢幕' : '空座位', ag ? stateText(ag) : '', items, () => narrow ? f.c.clone().setY(f.c.y - .2) : f.c.clone().addScaledVector(f.right, .5), false, narrow);
 }
 renderer.domElement.addEventListener('pointerup', e => {
   if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
@@ -1601,19 +1022,13 @@ renderer.domElement.addEventListener('pointerup', e => {
   ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
   ray.setFromCamera(ndc, camera);
   const targets = [...agents.values()].flatMap(ag => [ag.p.g, ...(showNames ? [ag.label.spr] : [])]);
-  if (floor.projector) targets.push(floor.projector.mesh);
-  if (floor.kanban) targets.push(floor.kanban.mesh, floor.trial.mesh);
-  if (floor.portrait) targets.push(floor.portrait.mesh);
-  for (const rm of floor.rooms) if (rm.screen) targets.push(rm.screen.mesh);
+  targets.push(floor.big.mesh);
   for (const scr of floor.screens.values()) targets.push(...scr.holders);
-  for (const dev of floor.devices.values()) targets.push(dev.hit, ...(showNames ? [dev.tag] : []));
-  const hit = ray.intersectObjects(targets, true).find(h => h.object.visible || h.object.userData.device);
+  const hit = ray.intersectObjects(targets, true).find(h => h.object.visible);
   const tagged = k => { for (let o = hit && hit.object; o; o = o.parent) if (o.userData[k] != null) return o; return null; };
   if (hit) {
     let o;
-    if (tagged('projector')) { screenMenu('projector', floor.projector.mesh); return; }
-    if (hit.object.userData.device) { const dev = hit.object.userData.device; focusPoint(dev.pos.clone().setY(.9), 6); deviceMenu(dev); return; }
-    if ((o = tagged('screen'))) { screenMenu(o.userData.screen, o); return; }
+    if (tagged('screen')) { screenMenu(floor.big.mesh); return; }
     o = tagged('key');
     const key = o ? o.userData.key : [...agents.values()].find(ag => ag.label.spr === hit.object)?.key;
     const ag = key && agents.get(key);
@@ -1622,29 +1037,13 @@ renderer.domElement.addEventListener('pointerup', e => {
   }
   // nothing clickable under the pointer: fly to the room that was clicked
   const pt = new THREE.Vector3();
-  const room = ray.ray.intersectPlane(FLOOR_PLANE, pt) && floor.rooms.find(rm => inRoom(rm, pt));
+  const room = ray.ray.intersectPlane(FLOOR_PLANE, pt) && [...floor.meets, floor.office].find(rm => inRoom(rm, pt));
   if (room) roomMenu(room); else closeMenu();
 });
 addEventListener('keydown', e => { if (e.key === 'Escape' && menu.el) closeMenu(); });
 
-// ---------- boot ----------
-async function boot() {
-  try {
-    const [office, meet, meetNavG, mm, pan, panNav, pm] = await Promise.all([
-      loadGlb(LIB_OFFICE + 'scene.glb'), loadGlb(LIB_MEET + 'scene.glb'), loadGlb(LIB_MEET + 'navmesh.glb'),
-      fetch(LIB_MEET + 'scene.json').then(r => r.json()),
-      loadGlb(LIB_PANTRY + 'scene.glb'), loadGlb(LIB_PANTRY + 'navmesh.glb'), fetch(LIB_PANTRY + 'scene.json').then(r => r.json())]);
-    lib = office.scene; lib.meetScene = meet.scene; lib.meetNav = meetNavG.scene; meetMeta = mm;
-    lib.pantryScene = pan.scene; lib.pantryNav = panNav.scene; pantryMeta = pm;
-    try { const [lo, loNav, lm] = await Promise.all([loadGlb(LIB_LOUNGE + 'scene.glb'), loadGlb(LIB_LOUNGE + 'navmesh.glb'), fetch(LIB_LOUNGE + 'scene.json').then(r => r.json())]);
-      lib.loungeScene = lo.scene; lib.loungeNav = loNav.scene; loungeMeta = lm; } catch (e) { console.warn('休憩區場景載入失敗，先不顯示', e); }
-    resize(); tintModels();
-    update(lastGroups, lastOpts);
-    if (window.cloudlogBridge) window.cloudlogBridge.refresh();
-  } catch (e) {
-    console.error(e); info.textContent = '辦公室場景載入失敗';
-    const d = document.createElement('div'); d.className = 'o-err'; d.textContent = '無法載入 3D 場景：' + (e.message || e) + '。請確認 indoor-scenes 已公開（或已開 GitHub Pages）且 config.js 的 sceneBase 正確；也可以先切換到「圓框」檢視。'; box.append(d);
-  }
-}
+// ---------- boot: the scenes are drawn in code, so the office is ready as soon as the data arrives ----------
+resize();
 window.cloudlogOffice = { update, command: (key, kind) => command(key, kind) };
-boot();
+info.textContent = '等待資料…';
+if (window.cloudlogBridge) window.cloudlogBridge.refresh();

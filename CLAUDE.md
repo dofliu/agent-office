@@ -5,7 +5,7 @@
 ## 1. 這個專案在做什麼
 
 老師有 **12 個 Claude 代理人**（5 個 email × 不同 TEAM），各自在自己的帳號用排程工作。代理人之間看不到彼此的對話，
-唯一的共同空間是老師 Google Drive 裡的三個資料夾。本 repo 是把這些資料夾的內容畫成「一層 3D 辦公室」的看板，
+唯一的共同空間是老師 Google Drive 裡的三個資料夾。本 repo 是把這些資料夾的內容畫成「一間 3D 辦公室」（2.5D，綠意溫室／積木小島兩種風格）的看板，
 並提供管理功能（發起會議、老師發言、下指令、改 TEAM、刪紀錄）。
 
 網站：<https://dofliu.github.io/agent-office/>（GitHub Pages，從 `main` 根目錄部署）
@@ -47,6 +47,7 @@
 | 2026-11-13 | 像素風平面版（2026-11-12 做過一版：俯視低解析度背景＋像素小人，螢幕點了才放大）老師看了覺得很失敗，**整個移除，不要再做**。老師改要「其他 3D 風格」：重新繪製其他場景來切換。 |
 | 2026-11-13 | 依老師選擇加入兩個**場景風格**（`js/scenes.js`，全部用程式畫）：**離岸風場運維中心**（海上平台、海面、風機、直升機甲板、吊車、備用葉片、運維船，艙壁牆與黃色艙門框）與**和風町屋**（緣側木地板、榻榻米、紙拉門、瓦片屋簷、暖簾門框，外面是枯山水庭園、錦鯉池、松楓櫻）。房間配置、家具、人物與協作不變。 |
 | 2026-11-29 | 老師要求：人物改 **A+B 卡通風格**（Q 版比例：頭放大 1.6 倍、身體與腿變短；卡通著色三階明暗＋深色描邊；大眼睛加亮點與腮紅）；辦公室改 **2.5D**（正交鏡頭、從南邊斜看，整層樓一個畫面），樓層縮小成**三排兩條走廊**（南排辦公室依人數排桌，中排三間會議室，北排茶水間、休憩區、錄課棚），朝向鏡頭的牆自動壓低，名牌自動避讓；B+ 的看板牆與試播投影移到北牆（從南邊看得到）。 |
+| 2026-12-01 | 老師要求**辦公室整個打掉重練**，必要元件只有**一間辦公室、兩間會議室、一面大螢幕**。先做了四個風格提案（北歐木質、任務指揮中心、綠意溫室、積木小島，claude.ai Artifact），老師選 **C 綠意溫室＋D 積木小島，兩個都做、可切換**，舊的三排房間、茶水間、休憩區、錄課棚、專案辦公室與四種舊風格**全部拿掉**（需要時從 Git 找回）。場景改成全部用程式畫（`js/scenes.js`），不再讀 indoor-scenes 的模型；大螢幕輪播看板（狀態＋今日排名）、進行中的會議與會議簡報，可在螢幕上核准結論；辦公室依人數自動加桌，同 TEAM 坐同一組。 |
 
 舊版 claude.ai Artifact（`https://claude.ai/artifact/6zV4j8gVgbfCRocGtMUxtk`，私人）**已由本 repo 取代**，不要再在那邊加功能。
 
@@ -64,11 +65,11 @@
                                 │
 GitHub Pages：index.html
   ├ js/config.js  設定（含代理人暱稱與外觀；別人自架時用 js/config.example.js 取代）
-  ├ js/themes.js  辦公室風格（配色、燈光、螢幕介面；只改外觀）
-  ├ js/scenes.js  場景風格的畫法（離岸風場運維中心、和風町屋；office.js 以模組匯入）
+  ├ js/themes.js  辦公室風格（場景配色、燈光、預設視角、螢幕畫面配色；只改外觀）
+  ├ js/scenes.js  兩個場景的畫法（綠意溫室、積木小島：辦公室、兩間會議室、大螢幕、休息去處；office.js 以模組匯入）
   ├ js/plan.js    辦公環境規劃（會議結論整理，待老闆裁示）
   ├ js/app.js     讀資料、模型、圓框檢視、側欄、會議／指令／管理 UI、管理登入
-  └ js/office.js  Three.js 2.5D 樓層（正交鏡頭；場景從 indoor-scenes main 直接讀）
+  └ js/office.js  Three.js 2.5D 辦公室（正交鏡頭、人物、螢幕、互動）
 ```
 
 ### Google Drive 資料夾（擁有者 moredof@gmail.com）
@@ -84,7 +85,7 @@ GitHub Pages：index.html
 - email：`dof.liu@gmail.com`、`dofliu@gm.ncut.edu.tw`、`dofliu@ncut.edu.tw`、`moredof@gmail.com`、`ncutiae.liu@gmail.com`
 - TEAM：`DofLab`、`DofGM`、`NCUT_PJ`（三個 Claude Team 組織）、`Pro`（moredof 的個人帳號）
 - 看板以 **email（小寫）＋ TEAM** 為一組；TEAM 比對不分大小寫並去掉開頭的 `TEAM `（`TEAM DofLab` = `DofLab`）。
-- 有自己辦公室的 TEAM 在 `config.js` 的 `officeTeams`；其他 TEAM（例如 Pro）坐「共用座位」。
+- 只有一間辦公室：`config.js` 的 `officeTeams` 是座位的 TEAM 順序（同 TEAM 坐同一組桌），沒列到的 TEAM（例如 Pro、DEV）排在後面。
 
 ## 4. 資料格式（看板與技能必須一致）
 
@@ -118,22 +119,22 @@ GitHub Pages：index.html
 
 - **工作進度卡**：人物側欄最上面的「工作進度」由 `workItems()` 把同一件工作（依 `refs.command_id`，其次 `meeting_id`，再其次主題）的工作紀錄與指令回報合成一張卡：最新階段（含自報）、最新內容、下一步、成果連結、階段轉折時間線；原始紀錄收在下方。
 - **重繪與輸入**：資料同步、每 30 秒、視窗大小改變都會 `render()`；側欄在有輸入框聚焦時不重畫（`drawerTyping()`，含 password），密碼輸入中的字存在 `pwDraft`。手機跳出鍵盤會觸發 resize，所以這兩個保護缺一不可。
-- **風格**（2026-11-12）：`js/themes.js` 的 `AGENT_OFFICE_THEMES`，每個風格只寫和 `default` 不同的欄位（`office.js` 的 `mergeTheme()` 補齊）。`T` 是目前風格、`U` = `T.ui` 是螢幕畫面的配色；`office.js` 裡畫螢幕的顏色一律用 `U.ink`、`U.paper` 這類代號，**不要再寫死色碼**。選擇順序：網址 `?theme=`、localStorage `cloudlog.theme`、`config.js` 的 `theme`。`setTheme()` 套用燈光、背景、牆色與模型色調（`tintModels()`，場景庫材質共用，記原色再相乘），然後重建樓層。`outline > 0` 時每間房間地板畫發光外框（`roomOutline()`）。人物外觀、名牌、狀態顏色、頁面本身的淺色／深色不屬於風格。`default` 的 `bg: null` 表示背景跟著頁面的淺色／深色。新增風格只改 `themes.js`，改完要在桌機與手機各看一次全景與螢幕特寫。
-- **場景風格**（2026-11-13）：風格有 `scene` 欄位時是整個場景。`themes.js` 多了 `scene`（`scenes.js` 的 `SCENES` 名稱）、`fog`、`wallStyle{tex,cap,post}`、`floor{room,corridor}`、`viewPad`。`office.js`：`wall()` 改呼叫 `styledWall()`；`roomFloor()` 先鋪花紋再疊房間顏色；`buildLibRoom()` 把場景庫房間的 `Wall_*`／`Floor`／`DOOR_*` 隱藏、自己畫牆（南側依 `meta.doors` 留門）與地板；`buildFloor()` 不畫原本的底板，改呼叫 `SCENES[T.scene]({W, D, rooms})` 取得環境（`group` 與每張畫面呼叫的 `tick(t)`，存在 `floor.envTick`），並在每個 `room.doors` 加 `doorFrame()`。花紋（`PATTERNS`：tatami、planks、shoji、deck、bulkhead、sea…）是 canvas 重複貼圖。**視角限制**：預設鏡頭在南邊上方往北看（2.5D 之後橫式與直式都一樣），所以高的東西只能放北邊；正交鏡頭看不到遠方地平線（平台旁另放了兩支較小的近景風機）。和風町屋的屋簷只加在南排與北排靠外的一側（`r.northEdge`，中排沒有），西側大門對著走廊一（`corr`）。家具仍是場景庫模型，只用 `modelTint` 染色；像素平面版已取消，不要再做。
-- **效能**：`office.js` 的輕量模式（localStorage `cloudlog.lite` 或網址 `?lite=1`）；3D 捲出畫面（IntersectionObserver）或分頁隱藏時不畫。
+- **風格**（2026-12-01 重做）：`js/themes.js` 的 `AGENT_OFFICE_THEME_BASE`（共用預設）與 `AGENT_OFFICE_THEMES`（`greenhouse` 綠意溫室、`island` 積木小島），每個風格只寫和 base 不同的欄位（`mergeTheme()` 補齊）：`scene`（`scenes.js` 的場景函式）、`bg`、`light`（含 `sunPos`）、`view{az, el, hs}`（預設方位角、俯角、全景要放進畫面的高度範圍）、`palette`（場景本身的顏色，欄位依場景而不同）、`ui`（螢幕畫面配色）、`tag`／`bubble`。`T` 是目前風格、`U` = `T.ui`；畫螢幕的顏色一律用 `U.ink`、`U.paper` 這類代號，**不要寫死色碼**。選擇順序：網址 `?theme=`、localStorage `cloudlog.theme`、`config.js` 的 `theme`；舊名稱（default、night、offshore、machiya）會自動改用第一個風格。`setTheme()` 套用燈光與背景後重建場景。
+- **場景**（`js/scenes.js`，2026-12-01）：`SCENES.greenhouse`／`SCENES.island` 收 `{count, P}`（代理人數、`T.palette`），全部用程式畫，回傳 `group`、`tick(t)`、`desks`（座位）、`rooms`（`office` 與兩間 `meet`：`cap`、`seats`、`door`、`area`）、`screen`（大螢幕畫面的位置與大小）、`stands`（螢幕前報告的位置）、`rest`（休息去處，`sit` 與 `use` 說明文字）、`patrol`、`blocks`（走不過去的長方形）、`walk(x,z)`（可走範圍）、`walls`（會被 cutaway 的牆）、`bounds`／`outline`（全景範圍）、`groupSize`（一組桌的座位數）。座標都是 three 座標（x 東、z 南），`office.js` 的 `buildFloor()` 轉成舊的錨點格式（`position: [x, -z]`、`yaw_deg`、`lift` 坐下時的高度差）。綠意溫室：北側玻璃與鋼構、西北大涼亭 10 人、東北小涼亭 6 人（門朝南）、中央木框大螢幕＋半圓木階梯、花圃與長椅、南側桌組（每組 6 席，人多往南加一排）。積木小島：浮空橢圓小島（`outline` 用橢圓點框全景）、西側粉彩小屋辦公室（每桌 4 席，人多加一排、小島變長；西牆與北牆高，鏡頭轉過去會壓低）、東側兩間圓頂小屋（大 10、小 6，門朝南，牆用 `ringBlocks()` 擋路）、中央復古大電視。改配置只改 `scenes.js`；像素平面版、舊的場景庫房間都已取消，不要再做。
+- **效能**：`office.js` 的輕量模式（localStorage `cloudlog.lite` 或網址 `?lite=1`：1 倍解析度、不反鋸齒、不畫影子、每秒 24 張）；3D 捲出畫面（IntersectionObserver）或分頁隱藏時不畫。
 - **資料**：`app.js` 的 `sync()` 每 N 分鐘（預設 5）GET 一次 `config.endpoint`，localStorage 存一份快取（`agentoffice.cache.v1`）。
-- **人物狀態**（`office.js` 的 `classify()`）：依「最新一筆工作」判斷：`app.js` 的 `a.act` 取工作紀錄、該代理人的指令回報（ack）、會議發言三者中最新的一筆。最近 45 分鐘內在會議發過言 → 開會；最新工作超過 `idleHours`（預設 6）小時 → 閒置；`activeHours`（預設 2）到 6 小時 → 休息；45 分鐘到 2 小時 → 工作中（坐在座位，螢幕顯示那筆工作的主題、內容與時間，回報會標「回報指令・進行中」等）；45 分鐘內依關鍵字分成通話（視訊、電話、訪談、zoom…，在座位上講）、開會、錄製（錄影、錄音、旁白、拍攝、Shorts…，去錄課棚）、巡檢、報告，其餘為工作中。休息的人多半坐在座位喝東西，每 40～150 秒起身一次：約四成去休憩區（坐沙發、懶骨頭、打撞球、手足球，`restPhase` 為 `lounge`／`game`），其餘去茶水間用設備、約三成留下聊天，再回座位（老師 2026-11-03 反映大家都擠在茶水間，因此改成這樣）。門檻在 `config.js` 的 `activeHours`、`idleHours`，關鍵字是暫定值。
-- **鏡頭（2.5D，2026-11-29）**：`OrthographicCamera`，畫面高 `VIEW_H`（20 m）÷ `camera.zoom`；鏡頭固定在目標點 `CAM_D`（60 m）外，方位角 `az`（0 = 從南邊看）與俯角 `el`（橫式 `EL_LAND` 約 40°、直式 `EL_PORT` 約 54°）。`OrbitControls` 改成地圖式操作：左鍵／單指平移、滾輪／雙指縮放、右鍵／雙指轉動旋轉，俯角限制 17°～69°。`fit()` 用 `frameBox()` 把整層樓放進畫面，並扣掉上方資訊列與下方圖例（`overlays()`）；「旋轉 45°」（`rotateView()`）記在 `viewAz`，「重設視角」清掉。`flyTo(t, az, el, zoom)`／`setCam()` 取代舊的透視鏡頭位置動畫。**牆的 cutaway**：每段牆（`wall()`，以及場景庫房間的 `Wall_N/S/E/W`）用 `regWall()` 記下朝外方向，`cutaway()` 每張畫面把朝向鏡頭的牆壓到 `CUT_LOW`（0.22 m）。名牌與泡泡用 `pxWorld()` 維持固定像素大小；`declutter()` 把重疊的名牌往上推。透視鏡頭時代的 `promo/capture.js` 鏡頭設定已不適用，重拍影片要改。
-- **樓層配置**（`buildFloor()`，2026-11-29 改三排）：南排是 `officeTeams` 各一間辦公室與共用座位（門朝北；桌組依人數 `colsFor()`：人數＋1 個座位、兩人一欄，一組最多 3 欄 6 人，`clusterCols()`／`officeW()`，桌椅鍵盤從 001 場景逐張複製）；走廊一；中排是西端通道、B+ 大會議室（002 的 12 席＋`buildMeeting()` 補的後排 3 席＝15 人）、中會議室 8 人與小會議室 6 人（`buildTableRoom()`，門朝南）；走廊二；北排是茶水間、休憩區（`buildLounge()`，室內場景庫 005，10×8 m；載入失敗就不顯示）、錄課棚（`buildStudio()`）。每個進行中專案一間 6×6 m 專案辦公室，放在中排或北排比較短的那一排。整層約 26.5×23.6 m（舊版一長條約 46×18 m）。`assignMeetRooms()` 依人數由多到少，每場分到坐得下的最小空房間（都坐不下就用最大的；沒有空房間就借用 B+），開會的人走到自己那場的房間（`meetRoomOf()`）；最新工作帶 `project_id` 的人在專案辦公室工作（`projRoomOf()`）；`drawRoomScreens()` 畫小會議室與專案看板。每個座位雙螢幕，桌子是電動升降桌（`addLift()`／`updateLift()`：工作中每 1～3 分鐘有 35% 機率站著，或用動作「站著工作」）。B+ 北牆由左到右是看板牆（`drawKanban()`，狀態＋今日排名）、投影幕、1080p 試播投影（`drawTrial()`），東側有直立副螢幕；002 原本的白板與北側盆栽隱藏。點這些螢幕鏡頭會轉到正面，選單可「打開規劃頁」。桌椅、白板、飲水機從 001 場景 glb 複製；會議室與茶水間直接用 002、004 的 glb，牆壓低到 1 m。
-- **場景來源**：`config.sceneBase` = `https://raw.githubusercontent.com/dofliu/indoor-scenes/main/`（indoor-scenes 已公開）。場景用二進位 `.glb`；座標 Blender Z-up → three `(x, z, -y)`。indoor-scenes 的檔名或錨點命名改了，這裡會壞。
+- **人物狀態**（`office.js` 的 `classify()`）：依「最新一筆工作」判斷：`app.js` 的 `a.act` 取工作紀錄、該代理人的指令回報（ack）、會議發言三者中最新的一筆。最近 45 分鐘內在會議發過言 → 開會；最新工作超過 `idleHours`（預設 6）小時 → 閒置；`activeHours`（預設 2）到 6 小時 → 休息；45 分鐘到 2 小時 → 工作中（坐在座位，螢幕顯示那筆工作的主題、內容與時間，回報會標「回報指令・進行中」等）；45 分鐘內依關鍵字分成通話（視訊、電話、訪談、zoom…，在座位上講）、開會、錄製（錄影、錄音、旁白、拍攝、Shorts…，在座位上錄）、巡檢（沿 `patrol` 巡一圈）、報告（站在大螢幕前），其餘為工作中。休息的人多半坐在座位喝東西（`restPhase` = `desk`），每 40～150 秒有一半機會出去（`out`，場景的 `rest`：溫室的階梯、長椅、看花；小島的樹下、草地看電視、小路散步）25～50 秒再回座位。門檻在 `config.js` 的 `activeHours`、`idleHours`，關鍵字是暫定值。
+- **鏡頭（2.5D）**：`OrthographicCamera`，畫面高 `VIEW_H`（20 m）÷ `camera.zoom`；鏡頭固定在目標點 `CAM_D`（60 m）外，方位角與俯角預設取風格的 `view`（直式畫面改從南邊看、俯角至少 0.9）。`OrbitControls` 是地圖式操作：左鍵／單指平移、滾輪／雙指縮放、右鍵／雙指轉動旋轉，俯角限制 17°～69°。`fit()` 用 `frameBox()` 把場景（`outline` 或 `bounds`）放進畫面，並扣掉上方資訊列與下方圖例（`overlays()`）；「旋轉 45°」（`rotateView()`）記在 `viewAz`，「重設視角」清掉。`flyTo(t, az, el, zoom)`／`setCam()` 做鏡頭動畫。**cutaway**：場景的 `walls`（`{obj, nx, nz}` 朝外方向），`cutaway()` 把朝向鏡頭的牆壓到原高的 `CUT`（0.18）。名牌與泡泡用 `pxWorld()` 維持固定像素大小；`declutter()` 把重疊的名牌往上推。太陽有影子（`sun.shadow` 範圍跟著場景大小）。`promo/` 的鏡頭與房間座標是舊版的，重拍影片要改。
+- **辦公室與座位**：`buildFloor(n)` 依代理人數 n 呼叫場景（n 改變或換風格才重建，`layoutSig`），每個辦公室座位前放一台螢幕（`addScreen()`，畫面 `drawScreen()`：工作中顯示最新工作，離開座位顯示風機螢幕保護）。`planSeats()` 依 `officeTeams` 的 TEAM 順序排座位，同 TEAM 連續坐；某個 TEAM 會被拆到兩組桌、而且還有空位時，就從下一組桌開始坐。座位不夠時，多的人站在辦公室裡（`jitter`）。`assignMeetRooms()` 依人數由多到少，每場分到坐得下的最小空會議室（都坐不下就用大的；兩間都有會議時，多的會議借用大會議室），開會的人走到自己那場的房間（`meetRoomOf()`）。專案仍有資料與「專案」頁，但不再有專案辦公室。
+- **大螢幕**（`floor.big`，1024×576 canvas）：`bigPages()` 依序是看板頁（`drawKanban()`：每位代理人的狀態＋今日回傳工作排名）、進行中的會議（`drawLive()`：最多 2 場，最近三則發言）、結束會議的簡報（`slideDeck()`／`drawSlide()`）。每頁 `SLIDE_S`（8 秒），右下角圓點是第幾頁（`pageDots()`）。點大螢幕 → `screenMenu()`：`slideFreeze` 停住頁面，選單（`bigItems()`）可翻頁、打開會議紀錄或會議列表、打開規劃頁；簡報待裁示且已管理登入時可「核准執行」，經 `cloudlogBridge.approve()` 呼叫 `sendRuling()`。
 - **名牌**：只顯示狀態點＋暱稱（老師要求精簡），詳細資訊在側欄。2.5D 之後名牌固定像素大小，坐得近的人名牌會自動往上錯開（`declutter()`）。
 - **暱稱與外觀**：`config.js` 的 `agents` 以 email＋TEAM 對應暱稱（2026-11-04 老師指定：瑞弘、小弘、杜夫、小櫻、雛田、阿仁、黃謙、彭帥、阿翰、小毅、小智、阿茂；同一帳號在各 TEAM 長相相同、只換制服顏色，不戴配件）和 3D 外觀 `look`（髮色、髮型、衣服、膚色、褲子、鞋子、眼睛、眉毛、眼鏡、識別證、身高；舊的 `extra` 配件仍支援）。萬一同名，會議與指令裡顯示「暱稱·TEAM」（`partyName()`／`partyTeam()`）；收件人不在 `agents` 名冊時標紅（`inRoster()`）。介面平常顯示暱稱，側欄標題下方仍顯示 email 與 TEAM。TEAM 比對會去掉開頭的 `TEAM `／`Personal `（`Personal Pro` = `Pro`）。沒列到的組合顯示 email 的 @ 前段。`app.js` 的 `agentCfg()`／`partyName()` 處理會議與指令裡的名字；`office.js` 的 `dress()` 依 `look` 加頭髮與配件。新增代理人時記得在這裡補一列。人物造型（2026-11-29，A+B 卡通）：`makePerson()` 用 `MeshToonMaterial`（`TOON_RAMP` 三階明暗）、`addOutlines()` 加背面外殼描邊（`OUTLINE_T`，方塊用放大避免裂角，太小的五官不描），頭以舊尺寸建好再放大 `HEAD_S`（1.6）倍，臀部高 `HIP_Y`（0.36），坐下時身體抬到椅面高度。
 - **會議泡泡**：在會議室坐著、45 分鐘內發過言的人輪流冒一個短泡泡（最多 14 字，每 6 秒換一位，同時只有一個），見 `meetingTalk()`。
-- **互動（只在本機畫面播放，不寫入雲端）**：點人物出現動作選單（查看紀錄與指令、打招呼、伸懶腰、去茶水間、去會議室、到白板前、巡一圈、回座位工作、停止回到自動）；點設備（茶水間的咖啡機／微波爐／冰箱／販賣機／水槽、各辦公室與會議室的飲水機）可直接啟動（發光、冒蒸氣、完成時冒泡泡如「叮！」），或「叫人來用」挑一位代理人走過去用。實作在 `office.js` 的 `DEV`、`addDevice()`、`planFor()`／`command()`（`ag.ov` 是一串步驟，做完回到資料驅動的狀態；資料更新時若正在被指揮，先做完再換狀態）。`window.cloudlogOffice.command(key, kind)` 可從外部觸發。
-- **鏡頭導向**（`flyTo()`／`stepFly()`，0.9 秒緩動，使用者一拖曳就取消）：點房間地板 → `focusRoom()` 整間房間＋房間選單（在場的人、回到全景）；點投影幕、看板牆、試播投影、直立副螢幕 → `focusFace()` 轉到正面（方位角對準螢幕、俯角 0.36）並用 zoom 放大＋選單（打開會議紀錄／規劃頁）；點座位螢幕（`userData.deskScreen`）→ 螢幕特寫＋「查看紀錄與指令」；點人物、設備 → `focusPoint()` 平移並放大到畫面高約 8 m／6 m。直式畫面時螢幕選單放在螢幕下方（`menu.below`）。「重設視角」與選單的「回到全景」用 `fit(true)` 飛回全景。
-- **看板牆排名**（`drawKanban()`）：左邊是狀態，右邊是今天的工作紀錄數排名。`app.js` 的 `todayCounts()` 用 `isMeetWork()`（主題含會議發言、會議結論、雲端會議、檢查會議室、完成／處理指令，或 `refs` 帶會議或指令編號）把雲端會議排程的紀錄分開，存在 `group.todayWork`／`todayMeet`。
-- **會議簡報**（`slideDeck()`／`drawSlide()`）：B+ 沒有進行中的會議時，投影幕輪播已結束會議的簡報（待裁示優先，其次 48 小時內，最多 3 場；每頁 `SLIDE_S` 8 秒）。點投影幕時 `slideFreeze` 讓頁面停住，選單（`projectorItems()`）可翻頁；待裁示且已管理登入時可「核准執行」，經 `cloudlogBridge.approve()` 呼叫 `sendRuling()`。
-- **規劃頁**：`js/plan.js` 的 `AGENT_OFFICE_PLAN`，內容是會議結論的人工整理（投票、必要／優先／可延後／另議）。老師裁示後改各項 `approved`（true／false／null）與 `status`。`approved` 也可設 `'later'`（顯示「暫緩」）。目前 A、B+、D 已核准並做進 3D；網路電源、H、I、展示牆／沙發、G、成果交付區暫緩。
+- **互動（只在本機畫面播放，不寫入雲端）**：點人物出現動作選單（查看紀錄與指令、打招呼、伸懶腰、去休息一下、去會議室、到大螢幕前報告、巡一圈、回座位工作、停止回到自動）。實作在 `office.js` 的 `ACTIONS`、`planFor()`／`command()`（`ag.ov` 是一串步驟，做完回到資料驅動的狀態；資料更新時若正在被指揮，先做完再換狀態）。`window.cloudlogOffice.command(key, kind)` 可從外部觸發。茶水間設備、升降桌、雙螢幕、電話亭等舊功能已隨舊辦公室移除。
+- **鏡頭導向**（`flyTo()`／`stepFly()`，0.9 秒緩動，使用者一拖曳就取消）：點辦公室或會議室地板 → `focusRoom()` 整間房間＋房間選單（在場的人、會議中可「打開這場會議」、回到全景）；點大螢幕 → `focusFace()` 轉到正面並放大＋大螢幕選單；點座位螢幕（`userData.deskScreen`）→ 螢幕特寫＋「查看紀錄與指令」；點人物 → `focusPoint()` 平移並放大到畫面高約 8 m。直式畫面時螢幕選單放在螢幕下方（`menu.below`）。「重設視角」與選單的「回到全景」用 `fit(true)` 飛回全景。
+- **看板頁排名**（`drawKanban()`）：左邊是狀態，右邊是今天的工作紀錄數排名。`app.js` 的 `todayCounts()` 用 `isMeetWork()`（主題含會議發言、會議結論、雲端會議、檢查會議室、完成／處理指令，或 `refs` 帶會議或指令編號）把雲端會議排程的紀錄分開，存在 `group.todayWork`／`todayMeet`。
+- **會議簡報**（`slideDeck()`／`drawSlide()`）：大螢幕輪播已結束會議的簡報（待裁示優先，其次 48 小時內，最多 3 場），排在看板頁與進行中的會議之後。
+- **規劃頁**：`js/plan.js` 的 `AGENT_OFFICE_PLAN`，內容是會議結論的人工整理（投票、必要／優先／可延後／另議）。老師裁示後改各項 `approved`（true／false／null）與 `status`。`approved` 也可設 `'later'`（顯示「暫緩」）。2026-12-01 辦公室重新設計後，規劃頁裡的 A、B+、D 等升級只是歷史紀錄，3D 裡已不存在。
 - **管理模式**：密碼存在瀏覽器 localStorage `agentoffice.adminKey`；未登入時所有寫入 UI 都不顯示。寫入流程是 `api(action, payload)` 以 `text/plain` POST（避免 CORS 預檢），由 Apps Script 產生 ID、時間與檔名。
 
 ## 6. Apps Script（`apps-script/Code.gs`）
@@ -171,10 +172,10 @@ GitHub Pages：index.html
 ## 9. 已知限制與待辦
 
 - 會議節奏受排程限制（每小時一次）。要即時會議，得另做「單一主持代理人輪流扮演」的模式，目前沒做。
-- 辦公室每間依人數自動加桌組；人數很多時樓層會變寬，手機上人物會變小。
+- 辦公室依人數自動加桌（溫室往南加一排、小島變長）；人數很多時場景變大，手機上人物會變小。
 - `FEED_DAYS`（30 天）以外的舊紀錄不會出現在看板上；超過 45 天的在 Drive「雲端紀錄/封存」。
 - 雲端紀錄裡有一筆 TEAM 誤填為 `DofPJ`（應為 NCUT_PJ），老師可在管理模式自行改正。
 - 有讀取密碼後，`js/config.js` 裡的 email 仍然公開在 repo 裡；要連這個也藏，得改成在 config 寫雜湊碼（尚未支援），見 `docs/privacy.md`。
 - 會議 `M202611030011skun` 的議程裡有一條帶 `sk=` 分享金鑰的舊 Artifact 網址，已提醒老師到 claude.ai 撤銷分享或刪除舊 Artifact。
-- 導覽影片（`promo/`）2026-11-04 依新暱稱與外觀重拍：3 分鐘介紹片（19 景）＋45 秒 Shorts，強調多帳號協作、代理人自己提案升級辦公室、和全世界的 AI 代理人一起工作。影片檔不放 repo。影片拍攝時還沒有休憩區（2026-11-05 加入），重拍前要更新 `promo/shots.js` 的房間座標。
+- 導覽影片（`promo/`）2026-11-04 依新暱稱與外觀重拍：3 分鐘介紹片（19 景）＋45 秒 Shorts，強調多帳號協作、代理人自己提案升級辦公室、和全世界的 AI 代理人一起工作。影片檔不放 repo。影片是舊辦公室的畫面；2026-12-01 辦公室整個重做，重拍要重寫 `promo/shots.js` 與 `promo/capture.js` 的房間座標與鏡頭。
 - 可以考慮的下一步：見 `roadmap.md`（影片發布、邀請其他帳號、電話亭線上會議等）。

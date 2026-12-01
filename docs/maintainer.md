@@ -5,7 +5,7 @@
 
 | 項目 | 內容 |
 |---|---|
-| 身分 | `moredof@gmail.com`｜TEAM `DEV`（`js/config.js` 的暱稱「阿誠」，3D 坐在共用座位） |
+| 身分 | `moredof@gmail.com`｜TEAM `DEV`（`js/config.js` 的暱稱「阿誠」，3D 坐在辦公室最後面的位子） |
 | 執行 | Claude Code 排程任務「阿誠網站維護」，每次開一個新的雲端 session，帶 Google Drive 連接器與本 repo |
 | 收指令 | Drive「指令」資料夾裡 `to` 為 `{"account":"moredof@gmail.com","team":"DEV"}` 的指令 |
 | 交付 | 一個 draft PR＋一筆指令回報（`ack`，附 PR 連結）＋一筆工作紀錄 |

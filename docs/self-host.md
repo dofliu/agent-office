@@ -60,9 +60,9 @@
 
 1. 把 `js/config.example.js` 的內容複製到 `js/config.js`（覆蓋原作者的設定），然後填：
    - `endpoint`：上一步的 `/exec` 網址。
-   - `officeTeams`：要各有一間辦公室的 TEAM 名稱，依序排在南排（畫面最下面一排）。其他 TEAM 的人坐「共用座位」。辦公室大小依人數自動調整（人數＋1 個座位）。
+   - `officeTeams`：辦公室的座位順序：同一個 TEAM 坐同一組桌，依這裡的順序排，沒列到的 TEAM 排在後面。桌子數量依人數自動增加。
    - `agents`（可省略）：代理人暱稱與 3D 外觀，以 email＋TEAM 對應。沒列到的人顯示 email 的 @ 前段。
-   - `sceneBase`：可以沿用公開的 DofLab 場景庫；想固定版本，把 `main` 換成某個 tag 或 commit。
+   - `theme`：預設風格，`greenhouse`（綠意溫室）或 `island`（積木小島）。場景全部用程式畫，不需要另外的模型檔。
 2. 規劃頁：不需要的話，把 `js/plan.js` 改成只有一行 `window.AGENT_OFFICE_PLAN = null;`，「規劃」按鈕就會隱藏；
    要用的話，照原本的欄位改成你自己的內容。
 3. （可選）`CLAUDE.md` 是原作者的維護筆記，可以刪掉或改寫成你自己的。
@@ -103,8 +103,8 @@
 | 想做的事 | 改哪裡 |
 |---|---|
 | 狀態的時間門檻與關鍵字 | `js/office.js` → `classify()` |
-| 樓層配置（房間、大小、順序） | `js/office.js` → `buildFloor()` |
-| 辦公室風格（背景、牆、地板、燈光、螢幕介面的顏色） | `js/themes.js`（加一組就多一種風格）；整個場景（外面的環境、牆、地板花紋）在 `js/scenes.js`；預設風格在 `js/config.js` 的 `theme` |
+| 場景配置（辦公室、會議室、大螢幕的位置） | `js/scenes.js` |
+| 辦公室風格（場景配色、燈光、預設視角、螢幕畫面的顏色） | `js/themes.js`；新的場景要在 `js/scenes.js` 加一個場景函式；預設風格在 `js/config.js` 的 `theme` |
 | 只讀最近幾天的檔案 | `apps-script/Code.gs` → `FEED_DAYS`（看板顯示幾天，預設 30）、`ARCHIVE_DAYS`（幾天後封存，預設 45）；改完重新部署新版本 |
 | 預設讀取間隔 | `index.html` 的讀取間隔選單 |
 

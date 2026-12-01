@@ -12,6 +12,9 @@ window.AGENT_OFFICE_CONFIG = {
   activeHours: 2,
   idleHours: 6,
 
+  // 離開規則：工作紀錄、指令回報、會議發言都超過 dismissDays 天沒有（例如帳號已取消），就當作已離開，看板上不再出現；設 0 關掉。
+  dismissDays: 14,
+
   // 辦公室風格：預設用哪一個（'greenhouse' 綠意溫室、'island' 積木小島；每個欄位見 js/themes.js，畫法在 js/scenes.js）。
   // 使用者在辦公室下方按「風格」可以自己切換，瀏覽器會記住。只改外觀，會議、指令等功能不變。
   // 想微調配色，可以在這裡加 themes: { island: { palette: { wall: '#c9e7f6' } } }。

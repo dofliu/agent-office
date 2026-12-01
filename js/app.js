@@ -2,6 +2,8 @@
 (() => {
   // Settings live in config.js (window.AGENT_OFFICE_CONFIG).
   const CFG = window.AGENT_OFFICE_CONFIG || {};
+  // 離職規則（2026-12-01 老師定）：工作紀錄、指令回報、會議發言都超過 dismissDays 天沒有，就當作已離開，不再出現（設 0 關掉）
+  const DISMISS_DAYS = CFG.dismissDays == null ? 14 : Math.max(0, Number(CFG.dismissDays) || 0);
   const PLAN = window.AGENT_OFFICE_PLAN || null;
   const LS_CACHE = 'agentoffice.cache.v1', LS_INT = 'cloudlog.interval', LS_TEAM = 'cloudlog.team', LS_KEY = 'agentoffice.adminKey', LS_READ = 'agentoffice.readKey';
   const HUES = ['--t0','--t1','--t2','--t3','--t4','--t5'];
@@ -241,8 +243,11 @@
       a.act = act;
       a.work = workItems(a, clist);
     }
+    // 兩週以上沒有任何消息的代理人（帳號已取消等）不再出現：不畫在辦公室與圓框，也不會出現在發起會議、建立專案的名單裡
+    const gone = DISMISS_DAYS ? accounts.filter(a => Date.now() - a.act.ts > DISMISS_DAYS * 86400e3) : [];
+    const active = gone.length ? accounts.filter(a => !gone.includes(a)) : accounts;
     const today = fmtDay.format(Date.now());
-    return { recs, meetings: mlist, commands: clist, awaiting: clist.filter(c => c.view === 'awaiting_approval'), awaitingRulings: mlist.filter(x => x.awaitingRuling), requests: rlist, pendingReqs: rlist.filter(r => r.status === 'pending'), projects: plist, projReqs: pqlist, pendingProjReqs: pqlist.filter(r => r.status === 'pending'), teams: teams.map(k => teamInfo[k]), teamInfo, accounts, emails: new Set(recs.map(r => r.account)).size, today: recs.filter(r => fmtDay.format(r.ts) === today).length };
+    return { gone, recs, meetings: mlist, commands: clist, awaiting: clist.filter(c => c.view === 'awaiting_approval'), awaitingRulings: mlist.filter(x => x.awaitingRuling), requests: rlist, pendingReqs: rlist.filter(r => r.status === 'pending'), projects: plist, projReqs: pqlist, pendingProjReqs: pqlist.filter(r => r.status === 'pending'), teams: teams.map(k => teamInfo[k]).filter(t => active.some(a => a.teamKey === t.key)), teamInfo, accounts: active, emails: new Set(recs.map(r => r.account)).size, today: recs.filter(r => fmtDay.format(r.ts) === today).length };
   }
 
   // ---------- render ----------
@@ -252,6 +257,7 @@
   function render() {
     const m = model();
     $('sAcc').textContent = m.accounts.length || (Object.keys(state.files).length ? 0 : '–');
+    $('sAcc').parentElement.title = m.gone.length ? `另有 ${m.gone.length} 組超過 ${DISMISS_DAYS} 天沒有任何消息，視為已離開、不再顯示：${m.gone.map(a => a.nick + '・' + (a.team ? a.team.label : '')).join('、')}` : '';
     $('sMail').textContent = m.recs.length ? m.emails : '–';
     $('sRec').textContent = m.recs.length || (Object.keys(state.files).length ? 0 : '–');
     $('sToday').textContent = m.recs.length ? m.today : '–';

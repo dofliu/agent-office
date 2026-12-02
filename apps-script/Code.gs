@@ -87,6 +87,7 @@ function publicFeed_(feed) {
       case 'project_decision': return { type: 'project_decision', request_id: o.request_id, time: o.time, decision: o.decision, project_id: o.project_id || null };
       case 'ack': return { type: 'ack', command_id: o.command_id, by: hp_(o.by), time: o.time, status: o.status, stage: o.stage || undefined, verified: o.verified || undefined, note: '' };
       case 'approval': return { type: 'approval', command_id: o.command_id, time: o.time, decision: o.decision };
+      case 'cancel': return { type: 'cancel', command_id: o.command_id, time: o.time, note: '' };
       default: return null;
     }
   };
@@ -339,6 +340,18 @@ const ACTIONS = {
     const t = now14_();
     const obj = { type: 'approval', command_id: cid, by: { account: 'teacher', team: 'HUMAN', name: '劉老師' }, time: t, decision: decision, note: str_(req.note, 300) };
     return { file: create_(FOLDERS.commands, '指令_' + cid + '_approval_' + t + '_' + rand4_() + '.json', obj) };
+  },
+
+  // 老師取消一條指令（收件人已離開、派錯人、不需要了）：新增 cancel 檔，代理人看到就不做；已取消的不能再取消
+  cancelCommand: req => {
+    const cid = str_(req.command_id, 40);
+    if (!/^C\d{14}[0-9a-z]{4}$/i.test(cid)) throw bad_('指令編號格式不對');
+    const folder = DriveApp.getFolderById(FOLDERS.commands);
+    if (!folder.getFilesByName('指令_' + cid + '.json').hasNext()) throw bad_('找不到這條指令');
+    if (folder.searchFiles('title contains "指令_' + cid + '_cancel"').hasNext()) throw bad_('這條指令已經取消過了');
+    const t = now14_();
+    const obj = { type: 'cancel', command_id: cid, by: { account: 'teacher', team: 'HUMAN', name: '劉老師' }, time: t, note: str_(req.note, 300) };
+    return { file: create_(FOLDERS.commands, '指令_' + cid + '_cancel_' + t + '_' + rand4_() + '.json', obj) };
   },
 
   // 老師核准／駁回代理人提出的會議請求（會議室/會議請求_<request_id>.json）。

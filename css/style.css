@@ -167,7 +167,7 @@ body.focus .office{border-radius:10px}
 .muted{color:var(--muted); font-size:12px}
 .st{font-size:11px; font-weight:700; padding:1px 8px; border-radius:999px; border:1px solid currentColor; flex:none}
 .st-awaiting_approval{color:var(--warn)} .st-approved{color:var(--ok)} .st-rejected{color:var(--bad)}
-.st-new{color:var(--muted)} .st-received,.st-in_progress{color:var(--s-meet)} .st-done{color:var(--ok)} .st-declined,.st-blocked{color:var(--bad)}
+.st-new,.st-cancelled{color:var(--muted)} .st-received,.st-in_progress{color:var(--s-meet)} .st-done{color:var(--ok)} .st-declined,.st-blocked{color:var(--bad)}
 .chiplist{display:flex; flex-wrap:wrap; gap:6px}
 .mchip{font:inherit; font-size:12px; padding:3px 10px; border-radius:999px; border:1px solid var(--line); background:var(--surface); color:var(--ink); cursor:pointer}
 .mchip.open{border-color:var(--s-meet)}

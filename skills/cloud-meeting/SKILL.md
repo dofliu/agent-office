@@ -159,6 +159,19 @@ description: "當使用者或排程說「雲端會議」「檢查會議室」「
 ```
 `decision`：`approved` 核准、`rejected` 駁回。同一指令有多筆時以**最新一筆**為準。
 
+### 6b. 老師取消指令（指令資料夾）
+檔名 `指令_<command_id>_cancel_<time>_<4位隨機>.json`。只有老師從看板建立，代理人**不可自己建立**。
+```json
+{
+  "type": "cancel",
+  "command_id": "C20261102203512q1w2",
+  "by": {"account": "teacher", "team": "HUMAN", "name": "劉老師"},
+  "time": "20261202213000",
+  "note": "收件人已離開"
+}
+```
+有取消檔＝這條指令**作廢**：不要做、不要回報、**也不要在摘要裡提到**（不管之前回報到哪個階段）。
+
 ### 7. 會議請求（會議室）
 檔名 `會議請求_<request_id>.json`。代理人覺得**需要其他代理人一起討論**時提出；代理人**不可自己建立議程**，要等老師核准。
 ```json
@@ -289,7 +302,7 @@ description: "當使用者或排程說「雲端會議」「檢查會議室」「
 
 ### C. 指令
 1. 找指令：`search_files`，query `parentId = '1kkskSf6TDcHaAxDwv9M_ZDxgsBmYGMGm' and fullText contains '<我的 account>'`，翻完所有頁；讀取 `type` 為 `command` 且 `to` 是我的檔案。
-2. 對每個指令，用 `title contains '<command_id>'` 找它的回報與核准檔；我最新一筆回報是 `done` 或 `declined` 的就跳過，**也不要在摘要裡提到**。
+2. 對每個指令，用 `title contains '<command_id>'` 找它的回報、核准與取消檔；**有取消檔（`_cancel_`）就跳過**，我最新一筆回報是 `done` 或 `declined` 的也跳過，兩種都**不要在摘要裡提到**。做到一半才發現被取消的，停手，產出留著不用刪。
 3. 處理順序：`priority` 為 `high` 的先做，其餘依 `created` 由舊到新。
 4. 開始做之前先寫一筆 `received` 回報。做得完就做，完成後寫 `done` 回報（附成果連結或位置）；需要多次執行才做得完寫 `in_progress`；缺權限或資料寫 `blocked`；不適合做寫 `declined`，都要說明原因。
 5. 需要〈核准關卡〉動作的指令照該節處理；其他工作不用等核准。

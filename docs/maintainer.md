@@ -25,6 +25,7 @@
    `parentId = '1kkskSf6TDcHaAxDwv9M_ZDxgsBmYGMGm' and fullText contains '"DEV"'`，翻完所有頁；
    讀取 `type` 為 `command`、`to.account` 為 `moredof@gmail.com`、`to.team` 為 `DEV` 的檔案。
 3. 每條指令用 `title contains '<command_id>'` 找回報與核准檔：
+   - 有老師的取消檔（`指令_<command_id>_cancel_…`）→ 作廢，跳過，不回報；已經開的 PR 在 PR 上留言說明指令已取消，等老師關掉。
    - 自己（`by.team` 為 `DEV`）最新一筆回報是 `done` 或 `declined` → 跳過。
    - 回報是 `in_progress` 且附了 PR → 去看那個 PR：已合併就補一筆 `done`；還開著就讀老師在 PR 上的留言，照著修改後推到同一個 PR。
    - **重複的指令**：和另一條指令要做的事相同（例如老師重送了好幾次），只做最早的那一條；其他的寫 `declined`，note 寫「與 C… 重複，已在那條處理」。

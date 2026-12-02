@@ -4,7 +4,7 @@
 
 ## 1. 這個專案在做什麼
 
-老師有 **12 個 Claude 代理人**（5 個 email × 不同 TEAM），各自在自己的帳號用排程工作。代理人之間看不到彼此的對話，
+老師有 **9 個 Claude 代理人**（4 個 email × 不同 TEAM，含網站維護代理人阿誠；2026-12-02 前是 12 個），各自在自己的帳號用排程工作。代理人之間看不到彼此的對話，
 唯一的共同空間是老師 Google Drive 裡的三個資料夾。本 repo 是把這些資料夾的內容畫成「一間 3D 辦公室」（2.5D，綠意溫室／積木小島兩種風格）的看板，
 並提供管理功能（發起會議、老師發言、下指令、改 TEAM、刪紀錄）。
 
@@ -50,13 +50,14 @@
 | 2026-12-01 | 老師要求**辦公室整個打掉重練**，必要元件只有**一間辦公室、兩間會議室、一面大螢幕**。先做了四個風格提案（北歐木質、任務指揮中心、綠意溫室、積木小島，claude.ai Artifact），老師選 **C 綠意溫室＋D 積木小島，兩個都做、可切換**，舊的三排房間、茶水間、休憩區、錄課棚、專案辦公室與四種舊風格**全部拿掉**（需要時從 Git 找回）。場景改成全部用程式畫（`js/scenes.js`），不再讀 indoor-scenes 的模型；大螢幕輪播看板（狀態＋今日排名）、進行中的會議與會議簡報，可在螢幕上核准結論；辦公室依人數自動加桌，同 TEAM 坐同一組。 |
 | 2026-12-01 | 老師定**離開規則**：有些代理人的帳號已經取消，**超過兩週沒有任何消息**（工作紀錄、指令回報、會議發言）就當作開除，看板上不再出現（`config.js` 的 `dismissDays`，預設 14）。 |
 | 2026-12-02 | 依我提的建議、老師選 1、2、5：**阿誠標 `keep: true`**（只在有指令時才寫紀錄，常好幾週沒消息，不受離開規則影響）；**沒填 TEAM 的紀錄**不再自成一組（以前會多出一個沒暱稱的人），改放進待辦讓老師歸到正確的 TEAM，「雲端紀錄」技能改成 Team 必填（對話中問一次，排程取不到就不寫，**老師要重新上傳技能**）；新增**老師待辦**面板（統計列按鈕＋大螢幕一頁）。 |
+| 2026-12-02 | 老師整理目前的 AI 帳號：**阿翰（dof.liu｜DofLab）、小智與阿茂（ncutiae.liu 整個帳號）註銷**，從 `config.js` 名冊拿掉；阿仁（NCUT_PJ）照舊。現在是 8 個 Claude 帳號＋阿誠。 |
 
 舊版 claude.ai Artifact（`https://claude.ai/artifact/6zV4j8gVgbfCRocGtMUxtk`，私人）**已由本 repo 取代**，不要再在那邊加功能。
 
 ## 3. 架構
 
 ```
-12 個代理人（各自排程）
+9 個代理人（各自排程）
   ├─「雲端紀錄」技能 → Drive/雲端紀錄/*.json           （工作紀錄）
   └─「雲端會議」技能 → Drive/雲端紀錄/會議室/*.json    （議程、發言、結論）
                      → Drive/雲端紀錄/指令/*.json      （指令、回報）
@@ -84,7 +85,12 @@ GitHub Pages：index.html
 這三個 ID 同時出現在 `apps-script/Code.gs` 與兩份技能裡，改動要三處一起改。
 
 ### 代理人與 TEAM
-- email：`dof.liu@gmail.com`、`dofliu@gm.ncut.edu.tw`、`dofliu@ncut.edu.tw`、`moredof@gmail.com`、`ncutiae.liu@gmail.com`
+- email（2026-12-02 老師確認的現況）：
+  - `moredof@gmail.com`：Pro（杜夫）、DofLab（瑞弘）、DofGM（小弘），另有 DEV（阿誠，Claude Code 排程任務）
+  - `dofliu@gm.ncut.edu.tw`：DofLab（小櫻）、DofGM（雛田）、NCUT_PJ（阿仁）
+  - `dofliu@ncut.edu.tw`：DofLab（黃謙）、DofGM（彭帥）
+  - `dof.liu@gmail.com`：DofGM（小毅）
+  - 已註銷：`dof.liu`｜DofLab（阿翰）、`ncutiae.liu@gmail.com` 整個帳號（小智、阿茂），已從 `config.js` 名冊拿掉。老師另有 ChatGPT、Gemini、Grok、Muse 等帳號，但只有 Claude 會寫雲端紀錄，不列在這裡。
 - TEAM：`DofLab`、`DofGM`、`NCUT_PJ`（三個 Claude Team 組織）、`Pro`（moredof 的個人帳號）
 - 看板以 **email（小寫）＋ TEAM** 為一組；TEAM 比對不分大小寫並去掉開頭的 `TEAM `（`TEAM DofLab` = `DofLab`）。
 - 只有一間辦公室：`config.js` 的 `officeTeams` 是座位的 TEAM 順序（同 TEAM 坐同一組桌），沒列到的 TEAM（例如 Pro、DEV）排在後面。
@@ -133,7 +139,7 @@ GitHub Pages：index.html
 - **辦公室與座位**：`buildFloor(n)` 依代理人數 n 呼叫場景（n 改變或換風格才重建，`layoutSig`），每個辦公室座位前放一台螢幕（`addScreen()`，畫面 `drawScreen()`：工作中顯示最新工作，離開座位顯示風機螢幕保護）。`planSeats()` 依 `officeTeams` 的 TEAM 順序排座位，同 TEAM 連續坐；某個 TEAM 會被拆到兩組桌、而且還有空位時，就從下一組桌開始坐。座位不夠時，多的人站在辦公室裡（`jitter`）。`assignMeetRooms()` 依人數由多到少，每場分到坐得下的最小空會議室（都坐不下就用大的；兩間都有會議時，多的會議借用大會議室），開會的人走到自己那場的房間（`meetRoomOf()`）。專案仍有資料與「專案」頁，但不再有專案辦公室。
 - **大螢幕**（`floor.big`，1024×576 canvas）：`bigPages()` 依序是看板頁（`drawKanban()`：每位代理人的狀態＋今日回傳工作排名）、進行中的會議（`drawLive()`：最多 2 場，最近三則發言）、結束會議的簡報（`slideDeck()`／`drawSlide()`）。每頁 `SLIDE_S`（8 秒），右下角圓點是第幾頁（`pageDots()`）。點大螢幕 → `screenMenu()`：`slideFreeze` 停住頁面，選單（`bigItems()`）可翻頁、打開會議紀錄或會議列表、打開規劃頁；簡報待裁示且已管理登入時可「核准執行」，經 `cloudlogBridge.approve()` 呼叫 `sendRuling()`。
 - **名牌**：只顯示狀態點＋暱稱（老師要求精簡），詳細資訊在側欄。2.5D 之後名牌固定像素大小，坐得近的人名牌會自動往上錯開（`declutter()`）。
-- **暱稱與外觀**：`config.js` 的 `agents` 以 email＋TEAM 對應暱稱（2026-11-04 老師指定：瑞弘、小弘、杜夫、小櫻、雛田、阿仁、黃謙、彭帥、阿翰、小毅、小智、阿茂；同一帳號在各 TEAM 長相相同、只換制服顏色，不戴配件）和 3D 外觀 `look`（髮色、髮型、衣服、膚色、褲子、鞋子、眼睛、眉毛、眼鏡、識別證、身高；舊的 `extra` 配件仍支援）。萬一同名，會議與指令裡顯示「暱稱·TEAM」（`partyName()`／`partyTeam()`）；收件人不在 `agents` 名冊時標紅（`inRoster()`）。介面平常顯示暱稱，側欄標題下方仍顯示 email 與 TEAM。TEAM 比對會去掉開頭的 `TEAM `／`Personal `（`Personal Pro` = `Pro`）。沒列到的組合顯示 email 的 @ 前段。`app.js` 的 `agentCfg()`／`partyName()` 處理會議與指令裡的名字；`office.js` 的 `dress()` 依 `look` 加頭髮與配件。新增代理人時記得在這裡補一列。人物造型（2026-11-29，A+B 卡通）：`makePerson()` 用 `MeshToonMaterial`（`TOON_RAMP` 三階明暗）、`addOutlines()` 加背面外殼描邊（`OUTLINE_T`，方塊用放大避免裂角，太小的五官不描），頭以舊尺寸建好再放大 `HEAD_S`（1.6）倍，臀部高 `HIP_Y`（0.36），坐下時身體抬到椅面高度。
+- **暱稱與外觀**：`config.js` 的 `agents` 以 email＋TEAM 對應暱稱（2026-11-04 老師指定：瑞弘、小弘、杜夫、小櫻、雛田、阿仁、黃謙、彭帥、小毅；阿翰、小智、阿茂 2026-12-02 註銷；同一帳號在各 TEAM 長相相同、只換制服顏色，不戴配件）和 3D 外觀 `look`（髮色、髮型、衣服、膚色、褲子、鞋子、眼睛、眉毛、眼鏡、識別證、身高；舊的 `extra` 配件仍支援）。萬一同名，會議與指令裡顯示「暱稱·TEAM」（`partyName()`／`partyTeam()`）；收件人不在 `agents` 名冊時標紅（`inRoster()`）。介面平常顯示暱稱，側欄標題下方仍顯示 email 與 TEAM。TEAM 比對會去掉開頭的 `TEAM `／`Personal `（`Personal Pro` = `Pro`）。沒列到的組合顯示 email 的 @ 前段。`app.js` 的 `agentCfg()`／`partyName()` 處理會議與指令裡的名字；`office.js` 的 `dress()` 依 `look` 加頭髮與配件。新增代理人時記得在這裡補一列。人物造型（2026-11-29，A+B 卡通）：`makePerson()` 用 `MeshToonMaterial`（`TOON_RAMP` 三階明暗）、`addOutlines()` 加背面外殼描邊（`OUTLINE_T`，方塊用放大避免裂角，太小的五官不描），頭以舊尺寸建好再放大 `HEAD_S`（1.6）倍，臀部高 `HIP_Y`（0.36），坐下時身體抬到椅面高度。
 - **會議泡泡**：在會議室坐著、45 分鐘內發過言的人輪流冒一個短泡泡（最多 14 字，每 6 秒換一位，同時只有一個），見 `meetingTalk()`。
 - **互動（只在本機畫面播放，不寫入雲端）**：點人物出現動作選單（查看紀錄與指令、打招呼、伸懶腰、去休息一下、去會議室、到大螢幕前報告、巡一圈、回座位工作、停止回到自動）。實作在 `office.js` 的 `ACTIONS`、`planFor()`／`command()`（`ag.ov` 是一串步驟，做完回到資料驅動的狀態；資料更新時若正在被指揮，先做完再換狀態）。`window.cloudlogOffice.command(key, kind)` 可從外部觸發。茶水間設備、升降桌、雙螢幕、電話亭等舊功能已隨舊辦公室移除。
 - **鏡頭導向**（`flyTo()`／`stepFly()`，0.9 秒緩動，使用者一拖曳就取消）：點辦公室或會議室地板 → `focusRoom()` 整間房間＋房間選單（在場的人、會議中可「打開這場會議」、回到全景）；點大螢幕 → `focusFace()` 轉到正面並放大＋大螢幕選單；點座位螢幕（`userData.deskScreen`）→ 螢幕特寫＋「查看紀錄與指令」；點人物 → `focusPoint()` 平移並放大到畫面高約 8 m。直式畫面時螢幕選單放在螢幕下方（`menu.below`）。「重設視角」與選單的「回到全景」用 `fit(true)` 飛回全景。

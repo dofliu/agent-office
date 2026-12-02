@@ -28,17 +28,15 @@ window.AGENT_OFFICE_CONFIG = {
   // 外觀依 2026-11-03 會議 M202611031429y54f（員工形象）：同一個帳號在不同 TEAM 長相相同，只換制服顏色
   //   （DofLab 白 #eef0f2、DofGM 深藍 #1f3a68、Pro 橘 #e8a33d、NCUT_PJ 綠 #2f7d6d），不戴配件。
   // 暱稱由老師指定（2026-11-04），每個帳號 × TEAM 各一個名字。
+  // 2026-12-02 老師註銷不再使用的帳號：阿翰（dof.liu｜DofLab）、小智與阿茂（ncutiae.liu）；之後派給他們的指令會標紅「不在名冊」。
   agents: [
     { account: 'moredof@gmail.com',      team: 'DofLab',  nick: '瑞弘',    look: { hair: '#2e2420', style: 'bun',      shirt: '#eef0f2', skin: '#f2d6c2' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'DofLab',  nick: '小櫻',    look: { hair: '#1e2230', style: 'short',    shirt: '#eef0f2', skin: '#dcb48c' } },
-    { account: 'dof.liu@gmail.com',      team: 'DofLab',  nick: '阿翰',    look: { hair: '#3a2a20', style: 'ponytail', shirt: '#eef0f2', skin: '#e8c4a0' } },
     { account: 'dofliu@ncut.edu.tw',     team: 'DofLab',  nick: '黃謙',    look: { hair: '#2b2b30', style: 'lowtail',  shirt: '#eef0f2', skin: '#d9b48f' } },
-    { account: 'ncutiae.liu@gmail.com',  team: 'DofLab',  nick: '小智',    look: { hair: '#5a3b24', style: 'spiky',    shirt: '#eef0f2', skin: '#f0d2b4' } },
     { account: 'moredof@gmail.com',      team: 'DofGM',   nick: '小弘',    look: { hair: '#2e2420', style: 'bun',      shirt: '#1f3a68', skin: '#f2d6c2' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'DofGM',   nick: '雛田',    look: { hair: '#1e2230', style: 'short',    shirt: '#1f3a68', skin: '#dcb48c' } },
     { account: 'dof.liu@gmail.com',      team: 'DofGM',   nick: '小毅',    look: { hair: '#3a2a20', style: 'ponytail', shirt: '#1f3a68', skin: '#e8c4a0' } },
     { account: 'dofliu@ncut.edu.tw',     team: 'DofGM',   nick: '彭帥',    look: { hair: '#2b2b30', style: 'lowtail',  shirt: '#1f3a68', skin: '#d9b48f' } },
-    { account: 'ncutiae.liu@gmail.com',  team: 'DofGM',   nick: '阿茂',    look: { hair: '#5a3b24', style: 'spiky',    shirt: '#1f3a68', skin: '#f0d2b4' } },
     { account: 'moredof@gmail.com',      team: 'Pro',     nick: '杜夫',    look: { hair: '#2e2420', style: 'bun',      shirt: '#e8a33d', skin: '#f2d6c2' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'NCUT_PJ', nick: '阿仁',    look: { hair: '#1e2230', style: 'short',    shirt: '#2f7d6d', skin: '#dcb48c' } },
     // 網站維護代理人（Claude Code 排程任務，每天約 14 點；可以改本 repo、只開 PR），見 docs/maintainer.md。

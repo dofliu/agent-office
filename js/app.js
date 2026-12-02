@@ -39,6 +39,7 @@
   const pwDraft = { admin: '', read: '' };   // 打到一半的密碼：畫面重繪時保留，不會被清掉
   let pwFocused = false;                       // 打開登入面板時只自動聚焦一次（手機上反覆聚焦會一直跳鍵盤、重繪）   // 讀取密碼：Apps Script 設了 READ_KEY 時，沒密碼只拿到公開精簡版
   let planOpen = false, openProj = null, projForm = null, projMsg = null;   // openProj: 'list' 或專案 ID
+  let lastGone = [];   // 最近一次 model() 算出的已離開代理人（取消指令時寫原因用）
   let todoOpen = false, noTeamPick = {};   // 老師待辦面板；沒填 TEAM 的紀錄要歸到哪個 TEAM（依帳號）
   let openMeet = null, meetForm = null, teacherMsg = {}, cmdDraft = {}, sendBusy = '', sendMsg = null;
   let syncing = false, lastAttempt = 0, openAccount = null, blocked = false;
@@ -195,19 +196,21 @@
       return x; }).sort((a, b) => (b.open - a.open) || (b.lastTs - a.lastTs));
     // commands
     const cmds = new Map();
-    const cget = id => { if (!cmds.has(id)) cmds.set(id, { id, cmd: null, acks: [], approvals: [] }); return cmds.get(id); };
+    const cget = id => { if (!cmds.has(id)) cmds.set(id, { id, cmd: null, acks: [], approvals: [], cancels: [] }); return cmds.get(id); };
     for (const f of Object.values(state.cfiles)) { const o = f.rec; if (!o || !o.command_id) continue; const c = cget(o.command_id);
       if (o.type === 'command') c.cmd = { ...o, fileId: f.id, viewUrl: f.viewUrl, ts: tsOf(o.created, f) };
       else if (o.type === 'ack') c.acks.push({ ...o, ts: tsOf(o.time, f) });
-      else if (o.type === 'approval') c.approvals.push({ ...o, ts: tsOf(o.time, f) }); }
+      else if (o.type === 'approval') c.approvals.push({ ...o, ts: tsOf(o.time, f) });
+      else if (o.type === 'cancel') c.cancels.push({ ...o, ts: tsOf(o.time, f) }); }
     const clist = [...cmds.values()].filter(c => c.cmd).map(c => {
       c.acks.sort((a, b) => a.ts - b.ts); c.approvals.sort((a, b) => a.ts - b.ts);
       const last = c.acks[c.acks.length - 1]; c.status = last ? last.status : 'new'; c.note = last ? last.note : '';
       // approval gate: only for commands flagged needs_approval, or where the agent asked for approval
       c.approval = c.approvals[c.approvals.length - 1] || null;
       c.gate = !(c.cmd.needs_approval || c.acks.some(k => k.status === 'awaiting_approval')) ? null : c.approval ? c.approval.decision : 'waiting';
+      c.cancel = c.cancels.sort((a, b) => a.ts - b.ts)[0] || null;   // 老師取消（指令_<id>_cancel_…）：不管代理人回報到哪裡，都算結束
       const closed = ['done', 'declined'].includes(c.status);
-      c.view = closed ? c.status : c.gate === 'waiting' ? 'awaiting_approval' : c.gate === 'rejected' ? 'rejected' : c.gate === 'approved' && c.status === 'awaiting_approval' ? 'approved' : c.status;
+      c.view = c.cancel ? 'cancelled' : closed ? c.status : c.gate === 'waiting' ? 'awaiting_approval' : c.gate === 'rejected' ? 'rejected' : c.gate === 'approved' && c.status === 'awaiting_approval' ? 'approved' : c.status;
       return c; })
       .sort((a, b) => b.cmd.ts - a.cmd.ts);
     // projects (專案_<id>.json) with their status files, and agents' project requests (專案請求_<id>.json)
@@ -232,7 +235,7 @@
     for (const a of accounts) {
       a.cmds = clist.filter(c => isMe(c.cmd.to, a));
       a.projects = plist.filter(x => x.status === 'active' && (isMe(x.p.lead, a) || (x.p.members || []).some(q => isMe(q, a))));
-      a.pending = a.cmds.filter(c => !['done', 'declined'].includes(c.status)).length;
+      a.pending = a.cmds.filter(c => !['done', 'declined', 'cancelled'].includes(c.view)).length;
       a.meetings = mlist.filter(x => x.agenda && (isMe(x.agenda.host, a) || (x.agenda.attendees || []).some(p => isMe(p, a))));
       let best = null;
       for (const x of mlist) for (const q of x.msgs) if (isMe(q.from, a) && (!best || q.ts > best.ts)) best = { ...q, meetingTitle: x.title, projectId: (x.agenda && x.agenda.project_id) || '' };
@@ -252,7 +255,7 @@
     const gone = DISMISS_DAYS ? accounts.filter(a => !keepOf(a) && Date.now() - a.act.ts > DISMISS_DAYS * 86400e3) : [];
     const active = gone.length ? accounts.filter(a => !gone.includes(a)) : accounts;
     // 老師待辦：等老師決定的事，以及卡住、拖太久、逾期、資料不完整的事
-    const toGone = c => gone.some(a => isMe(c.cmd.to, a));
+    const toGone = c => gone.some(a => isMe(c.cmd.to, a)); lastGone = gone;
     const todo = { rulings: mlist.filter(x => x.awaitingRuling), approvals: clist.filter(c => c.view === 'awaiting_approval'), reqs: rlist.filter(r => r.status === 'pending'),
       projReqs: pqlist.filter(r => r.status === 'pending'), blocked: clist.filter(c => c.view === 'blocked'),
       slow: clist.filter(c => ['new', 'received', 'in_progress'].includes(c.view) && Date.now() - c.cmd.ts > SLOW_DAYS * 86400e3),
@@ -534,7 +537,7 @@
   }
 
   // ---------- commands, meetings (board writes new JSON files only) ----------
-  const ST_ZH = { new: '待接收', received: '已收到', in_progress: '進行中', done: '完成', declined: '不做', blocked: '卡住', awaiting_approval: '待核准', approved: '已核准', rejected: '已駁回' };
+  const ST_ZH = { new: '待接收', received: '已收到', in_progress: '進行中', done: '完成', declined: '不做', blocked: '卡住', awaiting_approval: '待核准', approved: '已核准', rejected: '已駁回', cancelled: '已取消' };
   // approve / reject a gated command (only shown in admin mode while it waits)
   let approveMsg = null;
   function gateButtons(c) {
@@ -561,7 +564,23 @@
     rosterWarn(c.cmd.to),
     c.note ? el('p', { class: 'c-note' }, c.note) : null,
     c.cmd.needs_approval && c.cmd.approval_reason ? el('p', { class: 'hint' }, '需要核准：' + c.cmd.approval_reason) : null,
-    gateButtons(c));
+    c.cancel ? el('p', { class: 'hint' }, `老師在 ${fmtFull.format(c.cancel.ts).slice(5)} 取消了這條指令` + (c.cancel.note ? '：' + c.cancel.note : '。')) : null,
+    gateButtons(c), cancelButton(c));
+  // 取消指令（管理模式）：收件人已離開、派錯人或不需要了。新增 cancel 檔，代理人看到就不做；已結束的指令不能取消
+  let cancelMsg = null;
+  function cancelButton(c) {
+    const msg = cancelMsg && cancelMsg.id === c.id ? el('p', { class: 'm-status ' + (cancelMsg.bad ? 'bad' : 'ok') }, cancelMsg.text) : null;
+    if (!isAdmin || ['done', 'declined', 'cancelled'].includes(c.view)) return msg;
+    const why = !inRoster(c.cmd.to) ? '收件人不在名冊' : lastGone.some(a => isMe(c.cmd.to, a)) ? `收件人超過 ${DISMISS_DAYS} 天沒有消息` : '老師在看板取消';
+    return el('div', { class: 'm-row' }, armed('cx:' + c.id, '取消指令', '確定取消？代理人不會再做', () => cancelCmd(c, why), 'btn sm danger'), msg);
+  }
+  async function cancelCmd(c, note) {
+    if (!isAdmin) return;
+    try { const r = await api('cancelCommand', { command_id: c.id, note }); putFile(state.cfiles, r.file); lsSet(LS_CACHE, JSON.stringify(state));
+      cancelMsg = { id: c.id, text: '已取消，代理人下次排程看到就不會做。' }; opMsg = { text: `已取消指令「${c.cmd.title || c.id}」（${partyName(c.cmd.to)}）。` }; }
+    catch (e) { cancelMsg = { id: c.id, ...sendError(e) }; }
+    render();
+  }
   // meeting requests from agents: the teacher approves (the Apps Script opens the meeting) or rejects them
   let reqMsg = null;
   const REQ_ST = { pending: ['st-awaiting_approval', '待核准'], approved: ['st-done', '已開會'], rejected: ['st-declined', '已駁回'] };

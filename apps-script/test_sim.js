@@ -14,7 +14,7 @@ class MFile { constructor(name, content, parent, updated) { this.id = nid(); thi
 class MFolder { constructor(name) { this.id = nid(); this.name = name; this.files = []; this.folders = []; byId.set(this.id, this); }
   getId() { return this.id; } getName() { return this.name; }
   getFiles() { return new It(this.files.filter(f => !f.trashed)); }
-  searchFiles(q) { const m = /modifiedDate > "([^"]+)"/.exec(q); const t = m ? Date.parse(m[1]) : 0; return new It(this.files.filter(f => !f.trashed && f.updated > t)); }
+  searchFiles(q) { const m = /modifiedDate > "([^"]+)"/.exec(q), c = /title contains "([^"]+)"/.exec(q), t = m ? Date.parse(m[1]) : 0; return new It(this.files.filter(f => !f.trashed && f.updated > t && (!c || f.name.includes(c[1])))); }
   getFoldersByName(n) { return new It(this.folders.filter(f => f.name === n)); } createFolder(n) { const f = new MFolder(n); this.folders.push(f); return f; }
   getFilesByName(n) { return new It(this.files.filter(f => f.name === n && !f.trashed)); }
   createFile(n, c) { const f = new MFile(n, c, this); this.files.push(f); return f; } }
@@ -90,6 +90,18 @@ tick(120000); blobReads = 0; t0 = clock; G.doGet(); ok(clock - t0 < 5000, `建�
 held.user = false; tick(120000);
 full = JSON.parse(G.doPost({ postData: { contents: JSON.stringify({ action: 'read', key: 'adm' }) } }).text);
 ok(full.commands.some(c => c.data && c.data.title === '建索引中下指令'), '鎖放開後的下一次讀取補上那條指令');
+// 5c. 取消指令：新增 cancel 檔、讀取看得到、公開版不帶說明、不能重複取消、找不到的指令拒絕
+const cid = (full.commands.find(c => c.data && c.data.title === '測試') || {}).data.command_id;
+const cx = JSON.parse(G.doPost({ postData: { contents: JSON.stringify({ action: 'cancelCommand', key: 'adm', command_id: cid, note: '收件人已離開' }) } }).text);
+ok(cx.ok, '取消指令成功' + (cx.ok ? '' : '：' + JSON.stringify(cx)));
+full = JSON.parse(G.doPost({ postData: { contents: JSON.stringify({ action: 'read', key: 'adm' }) } }).text);
+ok(full.commands.some(c => c.data && c.data.type === 'cancel' && c.data.command_id === cid && c.data.note === '收件人已離開'), '取消檔立刻出現在讀取結果');
+tick(61000); const pubc = JSON.parse(G.doGet().text);
+ok(pubc.commands.some(c => c.data && c.data.type === 'cancel' && c.data.command_id === cid && c.data.note === ''), '公開精簡版看得到取消、看不到說明');
+const cx2 = JSON.parse(G.doPost({ postData: { contents: JSON.stringify({ action: 'cancelCommand', key: 'adm', command_id: cid }) } }).text);
+ok(!cx2.ok && /已經取消/.test(JSON.stringify(cx2)), '同一條指令不能取消兩次');
+const cx3 = JSON.parse(G.doPost({ postData: { contents: JSON.stringify({ action: 'cancelCommand', key: 'adm', command_id: 'C20260101000000zzzz' }) } }).text);
+ok(!cx3.ok, '找不到的指令不能取消');
 // 6. 移到垃圾桶：從索引消失
 const victim = full.records.find(r => r.data && r.data.topic === '新紀錄');
 const tr = JSON.parse(G.doPost({ postData: { contents: JSON.stringify({ action: 'trash', key: 'adm', ids: [victim.id] }) } }).text);

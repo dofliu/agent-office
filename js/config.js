@@ -12,6 +12,7 @@ window.AGENT_OFFICE_CONFIG = {
   idleHours: 6,
 
   // 離開規則：工作紀錄、指令回報、會議發言都超過 dismissDays 天沒有（例如帳號已取消），就當作已離開，看板上不再出現；設 0 關掉。
+  // agents 裡標 keep: true 的人不受這個規則影響（例如只在有指令時才工作的阿誠）。
   dismissDays: 14,
 
   // 辦公室風格：預設用哪一個（'greenhouse' 綠意溫室、'island' 積木小島；每個欄位見 js/themes.js，畫法在 js/scenes.js）。
@@ -40,7 +41,8 @@ window.AGENT_OFFICE_CONFIG = {
     { account: 'ncutiae.liu@gmail.com',  team: 'DofGM',   nick: '阿茂',    look: { hair: '#5a3b24', style: 'spiky',    shirt: '#1f3a68', skin: '#f0d2b4' } },
     { account: 'moredof@gmail.com',      team: 'Pro',     nick: '杜夫',    look: { hair: '#2e2420', style: 'bun',      shirt: '#e8a33d', skin: '#f2d6c2' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'NCUT_PJ', nick: '阿仁',    look: { hair: '#1e2230', style: 'short',    shirt: '#2f7d6d', skin: '#dcb48c' } },
-    // 網站維護代理人（Claude Code 排程任務，每天約 14 點；可以改本 repo、只開 PR），見 docs/maintainer.md
-    { account: 'moredof@gmail.com',      team: 'DEV',     nick: '阿誠',    look: { hair: '#2e2420', style: 'bun',      shirt: '#3b4452', skin: '#f2d6c2', badge: '#2dd4bf' } }
+    // 網站維護代理人（Claude Code 排程任務，每天約 14 點；可以改本 repo、只開 PR），見 docs/maintainer.md。
+  // 沒有指令時不寫紀錄，常常好幾週沒消息，所以標 keep: true，不受離開規則影響。
+    { account: 'moredof@gmail.com',      team: 'DEV',     nick: '阿誠',    keep: true, look: { hair: '#2e2420', style: 'bun',      shirt: '#3b4452', skin: '#f2d6c2', badge: '#2dd4bf' } }
   ]
 };

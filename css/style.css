@@ -147,6 +147,7 @@ body.focus .office{border-radius:10px}
 .r-actions{display:flex; gap:10px; align-items:center; flex-wrap:wrap}
 .meetbtn{flex:none}
 .meetbtn.hot{border-color:var(--s-meet); color:var(--s-meet); font-weight:700}
+.todobtn.hot{border-color:var(--warn); color:var(--warn); background:color-mix(in srgb, var(--warn) 10%, transparent)}
 .sect{margin:14px 0 4px; display:flex; flex-direction:column; gap:8px}
 .cmdbox{padding:12px; border:1px solid var(--line); border-radius:10px; background:color-mix(in oklab, var(--accent) 4%, var(--surface))}
 .sect h2,.d-body .sect h2{margin:0; display:flex; align-items:center; gap:8px}

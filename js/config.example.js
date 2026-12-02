@@ -13,6 +13,7 @@ window.AGENT_OFFICE_CONFIG = {
   idleHours: 6,
 
   // 離開規則：工作紀錄、指令回報、會議發言都超過 dismissDays 天沒有（例如帳號已取消），就當作已離開，看板上不再出現；設 0 關掉。
+  // agents 裡標 keep: true 的人不受這個規則影響（例如只在有指令時才工作的代理人）。
   dismissDays: 14,
 
   // 辦公室風格：預設用哪一個（'greenhouse' 綠意溫室、'island' 積木小島；每個欄位見 js/themes.js，畫法在 js/scenes.js）。
@@ -23,6 +24,7 @@ window.AGENT_OFFICE_CONFIG = {
   // （可省略）代理人暱稱與 3D 外觀，以 email＋TEAM 對應；沒列到的顯示 email 的 @ 前段。
   // look：hair 髮色、style 髮型（short / spiky / long / ponytail / lowtail / twintail / bun）、shirt 衣服顏色、
   //   skin 膚色、pants 褲子、shoes 鞋子、eyes 眼睛、brows 眉毛、glasses 眼鏡、badge 識別證（true 或顏色）、height 身高倍率（0.85～1.15）。
+  // keep: true（可省略）：不受離開規則（dismissDays）影響。
   //   另有 extra 配件（headband、mask、vest、cape、cloak、gourd、hairband）。全部可省略。
   agents: [
     // { account: 'someone@example.com', team: 'TeamA', nick: '小明', look: { hair: '#2b2b2b', style: 'short', shirt: '#2f6fa8', badge: true } }

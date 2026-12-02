@@ -4,6 +4,7 @@
   const CFG = window.AGENT_OFFICE_CONFIG || {};
   // 離職規則（2026-12-01 老師定）：工作紀錄、指令回報、會議發言都超過 dismissDays 天沒有，就當作已離開，不再出現（設 0 關掉）
   const DISMISS_DAYS = CFG.dismissDays == null ? 14 : Math.max(0, Number(CFG.dismissDays) || 0);
+  const SLOW_DAYS = 3;   // 指令收到超過幾天還沒完成，就列進老師待辦
   const PLAN = window.AGENT_OFFICE_PLAN || null;
   const LS_CACHE = 'agentoffice.cache.v1', LS_INT = 'cloudlog.interval', LS_TEAM = 'cloudlog.team', LS_KEY = 'agentoffice.adminKey', LS_READ = 'agentoffice.readKey';
   const HUES = ['--t0','--t1','--t2','--t3','--t4','--t5'];
@@ -38,6 +39,7 @@
   const pwDraft = { admin: '', read: '' };   // 打到一半的密碼：畫面重繪時保留，不會被清掉
   let pwFocused = false;                       // 打開登入面板時只自動聚焦一次（手機上反覆聚焦會一直跳鍵盤、重繪）   // 讀取密碼：Apps Script 設了 READ_KEY 時，沒密碼只拿到公開精簡版
   let planOpen = false, openProj = null, projForm = null, projMsg = null;   // openProj: 'list' 或專案 ID
+  let todoOpen = false, noTeamPick = {};   // 老師待辦面板；沒填 TEAM 的紀錄要歸到哪個 TEAM（依帳號）
   let openMeet = null, meetForm = null, teacherMsg = {}, cmdDraft = {}, sendBusy = '', sendMsg = null;
   let syncing = false, lastAttempt = 0, openAccount = null, blocked = false;
   let status = { kind: 'idle', text: '準備中…' };
@@ -137,8 +139,10 @@
 
   // ---------- derive view model ----------
   function model() {
-    const recs = [];
-    for (const f of Object.values(state.files)) if (f.rec) recs.push({ ...f.rec, fileId: f.id, viewUrl: f.viewUrl, title: f.title });
+    const allRecs = [];
+    for (const f of Object.values(state.files)) if (f.rec) allRecs.push({ ...f.rec, fileId: f.id, viewUrl: f.viewUrl, title: f.title });
+    // 沒填 TEAM 的紀錄不自成一組（不然辦公室會多出一個沒有暱稱的人），放到「老師待辦」等老師歸到正確的 TEAM
+    const noTeam = allRecs.filter(r => teamKey(r.team) === '—').sort((a, b) => b.ts - a.ts), recs = allRecs.filter(r => teamKey(r.team) !== '—');
     // team label = most common spelling of the key (without a "TEAM " prefix)
     const teamCounts = {}, spell = {};
     for (const r of recs) {
@@ -244,10 +248,18 @@
       a.work = workItems(a, clist);
     }
     // 兩週以上沒有任何消息的代理人（帳號已取消等）不再出現：不畫在辦公室與圓框，也不會出現在發起會議、建立專案的名單裡
-    const gone = DISMISS_DAYS ? accounts.filter(a => Date.now() - a.act.ts > DISMISS_DAYS * 86400e3) : [];
+    const keepOf = a => { const c = agentCfg(a.account, a.latest.team); return !!(c && c.keep); };   // config 標 keep 的人（例如只在有指令時才工作的阿誠）不受離開規則影響
+    const gone = DISMISS_DAYS ? accounts.filter(a => !keepOf(a) && Date.now() - a.act.ts > DISMISS_DAYS * 86400e3) : [];
     const active = gone.length ? accounts.filter(a => !gone.includes(a)) : accounts;
+    // 老師待辦：等老師決定的事，以及卡住、拖太久、逾期、資料不完整的事
+    const toGone = c => gone.some(a => isMe(c.cmd.to, a));
+    const todo = { rulings: mlist.filter(x => x.awaitingRuling), approvals: clist.filter(c => c.view === 'awaiting_approval'), reqs: rlist.filter(r => r.status === 'pending'),
+      projReqs: pqlist.filter(r => r.status === 'pending'), blocked: clist.filter(c => c.view === 'blocked'),
+      slow: clist.filter(c => ['new', 'received', 'in_progress'].includes(c.view) && Date.now() - c.cmd.ts > SLOW_DAYS * 86400e3),
+      overdue: mlist.filter(x => x.overdue), noTeam, toGone };
+    todo.n = todo.rulings.length + todo.approvals.length + todo.reqs.length + todo.projReqs.length + todo.blocked.length + todo.slow.length + todo.overdue.length + (noTeam.length ? 1 : 0);
     const today = fmtDay.format(Date.now());
-    return { gone, recs, meetings: mlist, commands: clist, awaiting: clist.filter(c => c.view === 'awaiting_approval'), awaitingRulings: mlist.filter(x => x.awaitingRuling), requests: rlist, pendingReqs: rlist.filter(r => r.status === 'pending'), projects: plist, projReqs: pqlist, pendingProjReqs: pqlist.filter(r => r.status === 'pending'), teams: teams.map(k => teamInfo[k]).filter(t => active.some(a => a.teamKey === t.key)), teamInfo, accounts: active, emails: new Set(recs.map(r => r.account)).size, today: recs.filter(r => fmtDay.format(r.ts) === today).length };
+    return { todo, gone, recCount: allRecs.length, recs, meetings: mlist, commands: clist, awaiting: clist.filter(c => c.view === 'awaiting_approval'), awaitingRulings: mlist.filter(x => x.awaitingRuling), requests: rlist, pendingReqs: rlist.filter(r => r.status === 'pending'), projects: plist, projReqs: pqlist, pendingProjReqs: pqlist.filter(r => r.status === 'pending'), teams: teams.map(k => teamInfo[k]).filter(t => active.some(a => a.teamKey === t.key)), teamInfo, accounts: active, emails: new Set(allRecs.map(r => r.account)).size, today: allRecs.filter(r => fmtDay.format(r.ts) === today).length };
   }
 
   // ---------- render ----------
@@ -259,7 +271,7 @@
     $('sAcc').textContent = m.accounts.length || (Object.keys(state.files).length ? 0 : '–');
     $('sAcc').parentElement.title = m.gone.length ? `另有 ${m.gone.length} 組超過 ${DISMISS_DAYS} 天沒有任何消息，視為已離開、不再顯示：${m.gone.map(a => a.nick + '・' + (a.team ? a.team.label : '')).join('、')}` : '';
     $('sMail').textContent = m.recs.length ? m.emails : '–';
-    $('sRec').textContent = m.recs.length || (Object.keys(state.files).length ? 0 : '–');
+    $('sRec').textContent = m.recCount || (Object.keys(state.files).length ? 0 : '–');
     $('sToday').textContent = m.recs.length ? m.today : '–';
 
     // team chips
@@ -288,7 +300,7 @@
     stage.hidden = view !== 'bubbles'; officeBox.hidden = view !== 'office';
     for (const b of document.querySelectorAll('.views button')) b.setAttribute('aria-selected', String(b.dataset.view === view));
     if (view === 'bubbles') layoutStage(shown.length); else layoutOffice();
-    try { if (window.cloudlogOffice) window.cloudlogOffice.update(shown, { fresh: freshSet, active: view === 'office', meetings: m.meetings,
+    try { if (window.cloudlogOffice) window.cloudlogOffice.update(shown, { todo: todoLines(m), fresh: freshSet, active: view === 'office', meetings: m.meetings,
       projects: m.projects.filter(x => x.status === 'active').map(x => ({ id: x.id, title: x.title, goal: x.p.goal || '', lead: partyName(x.p.lead), members: (x.p.members || []).map(partyName), done: x.done, total: x.cmds.length, openMeetings: x.meetings.filter(q => q.open).length })) }); } catch (e) { console.error(e); }
 
     if (!shown.length) {
@@ -315,8 +327,10 @@
     if (adminOpen && !drawerTyping()) renderAdminDrawer(m);
     if (planOpen) renderPlanDrawer(m);
     if (openProj && !drawerTyping()) renderProjDrawer(m);
+    if (todoOpen && !drawerTyping()) renderTodoDrawer(m);
     const rb = $('readBtn'); if (rb) rb.hidden = !state.public;
-    const ab = $('adminBtn'); if (ab) { const n = isAdmin ? m.awaiting.length + m.pendingReqs.length + m.pendingProjReqs.length + m.awaitingRulings.length : 0; ab.textContent = !isAdmin ? '管理登入' : n ? `待核准 ${n}` : '管理模式'; ab.classList.toggle('on', isAdmin); ab.classList.toggle('hot', n > 0); }
+    const ab = $('adminBtn'); if (ab) { ab.textContent = isAdmin ? '管理模式' : '管理登入'; ab.classList.toggle('on', isAdmin); ab.classList.remove('hot'); }
+    const tb = $('todoBtn'); if (tb) { tb.textContent = m.todo.n ? `老師待辦 ${m.todo.n}` : '老師待辦'; tb.classList.toggle('hot', m.todo.n > 0); }
     const pb = $('projBtn'); if (pb) { const n = m.projects.filter(x => x.status === 'active').length, rq = m.pendingProjReqs.length; pb.textContent = (n ? `專案 ${n}` : '專案') + (rq ? `・請求 ${rq}` : ''); pb.classList.toggle('hot', rq > 0); }
     const mb = $('meetBtn'); if (mb) { const n = m.meetings.filter(x => x.open).length, rq = m.pendingReqs.length, rv = m.awaitingRulings.length; mb.textContent = (n ? `會議 ${n}` : '會議') + (rq ? `・請求 ${rq}` : '') + (rv ? `・待裁示 ${rv}` : ''); mb.classList.toggle('hot', n + rq + rv > 0); }
   }
@@ -330,9 +344,11 @@
     o.style.setProperty('--oh', h + 'px');
   }
   $('meetBtn').addEventListener('click', () => openMeetings('list'));
+  function openTodo() { lastFocus = document.activeElement; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; todoOpen = true; opMsg = null; render(); }
+  if ($('todoBtn')) $('todoBtn').addEventListener('click', openTodo);
   if ($('projBtn')) $('projBtn').addEventListener('click', () => openProjects('list'));
-  function openPlan() { lastFocus = document.activeElement; adminOpen = false; openAccount = null; openMeet = null; openProj = null; planOpen = true; render(); }
-  function openProjects(id) { lastFocus = document.activeElement; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = id || 'list'; projMsg = null; render(); }
+  function openPlan() { lastFocus = document.activeElement; todoOpen = false; adminOpen = false; openAccount = null; openMeet = null; openProj = null; planOpen = true; render(); }
+  function openProjects(id) { lastFocus = document.activeElement; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = id || 'list'; projMsg = null; render(); }
   if ($('planBtn')) { if (!PLAN) $('planBtn').hidden = true; else $('planBtn').addEventListener('click', openPlan); }
   $('adminBtn').addEventListener('click', openAdmin);
   if ($('readBtn')) $('readBtn').addEventListener('click', openAdmin);
@@ -340,7 +356,7 @@
   $('oFull').addEventListener('click', () => setFocus(!document.body.classList.contains('focus')));
   if (lsGet('cloudlog.focus') === '1') document.body.classList.add('focus');
   for (const b of document.querySelectorAll('.views button')) b.addEventListener('click', () => { view = b.dataset.view; lsSet('cloudlog.view', view); render(); });
-  window.cloudlogBridge = { open: k => openDrawer(k), meetings: id => openMeetings(id), plan: () => openPlan(), project: id => openProjects(id), refresh: () => render(), name: p => partyName(p),
+  window.cloudlogBridge = { todo: () => openTodo(), open: k => openDrawer(k), meetings: id => openMeetings(id), plan: () => openPlan(), project: id => openProjects(id), refresh: () => render(), name: p => partyName(p),
     // 3D 投影幕播放會議簡報時，直接在投影幕核准結論
     ruling: id => { const x = model().meetings.find(q => q.id === id); return x ? { awaiting: !!x.awaitingRuling, n: (x.minutes && x.minutes.actions || []).length, admin: isAdmin, ruling: x.ruling ? x.ruling.decision : null } : null; },
     approve: async id => { const m = model(), x = m.meetings.find(q => q.id === id);
@@ -401,11 +417,11 @@
 
   // ---------- drawer ----------
   let lastFocus = null;
-  function openDrawer(key) { lastFocus = document.activeElement; adminOpen = false; planOpen = false; openMeet = null; openProj = null; sendMsg = null; openAccount = key; freshSet.delete(key); render(); }
-  function openAdmin() { pwFocused = false; lastFocus = document.activeElement; planOpen = false; openAccount = null; openMeet = null; openProj = null; adminOpen = true; adminMsg = null; render(); }
-  function openMeetings(id) { lastFocus = document.activeElement; adminOpen = false; planOpen = false; openAccount = null; openProj = null; openMeet = id || 'list'; sendMsg = null; render(); }
+  function openDrawer(key) { lastFocus = document.activeElement; todoOpen = false; adminOpen = false; planOpen = false; openMeet = null; openProj = null; sendMsg = null; openAccount = key; freshSet.delete(key); render(); }
+  function openAdmin() { pwFocused = false; lastFocus = document.activeElement; todoOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; adminOpen = true; adminMsg = null; render(); }
+  function openMeetings(id) { lastFocus = document.activeElement; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openProj = null; openMeet = id || 'list'; sendMsg = null; render(); }
   function closeDrawer() {
-    adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; projForm = null; meetForm = null; sendMsg = null; manage = false; armedKey = null; opMsg = null; fixTeam = ''; $('drawerHost').replaceChildren();
+    todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; projForm = null; meetForm = null; sendMsg = null; manage = false; armedKey = null; opMsg = null; fixTeam = ''; $('drawerHost').replaceChildren();
     if (lastFocus && lastFocus.isConnected) lastFocus.focus();
   }
   // two-step confirm: first click arms the button for 5 s, second click runs it
@@ -845,6 +861,69 @@
     opBusy = ''; lsSet(LS_CACHE, JSON.stringify(state)); render();
   }
 
+  // ---------- 老師待辦：等老師決定的事＋卡住、拖太久、逾期、資料不完整的事，集中在一個面板 ----------
+  const ago = ts => { const d = Math.floor((Date.now() - ts) / 86400e3); return d >= 1 ? `${d} 天前` : rel(ts); };
+  function todoLines(m) {   // 大螢幕「老師待辦」頁的內容（最多 7 行）
+    const t = m.todo, out = [];
+    for (const q of t.rulings) out.push(['待裁示', q.title]);
+    for (const c of t.approvals) out.push(['待核准', `${partyName(c.cmd.to)}：${c.cmd.title || c.id}`]);
+    for (const r of t.reqs) out.push(['會議請求', `${partyName(r.req.from)}：${r.req.title || ''}`]);
+    for (const r of t.projReqs) out.push(['專案請求', `${partyName(r.req.from)}：${r.req.title || ''}`]);
+    for (const c of t.blocked) out.push(['卡住', `${partyName(c.cmd.to)}：${c.cmd.title || c.id}`]);
+    for (const x of t.overdue) out.push(['會議逾期', x.title]);
+    for (const c of t.slow) out.push(['拖太久', `${partyName(c.cmd.to)}：${c.cmd.title || c.id}（${ago(c.cmd.ts)}）`]);
+    if (t.noTeam.length) out.push(['沒填 TEAM', `${t.noTeam.length} 筆工作紀錄要歸到正確的 TEAM`]);
+    return { n: t.n, lines: out.slice(0, 7), more: Math.max(0, out.length - 7) };
+  }
+  function noTeamBox(m) {
+    const groups = new Map(); for (const r of m.todo.noTeam) { if (!groups.has(r.account)) groups.set(r.account, []); groups.get(r.account).push(r); }
+    return el('ul', { class: 'clist' }, ...[...groups.entries()].map(([acc, list]) => {
+      // 這個帳號最近在用的 TEAM 排前面，當作預設
+      const teams = m.accounts.filter(a => a.account === acc).sort((a, b) => b.act.ts - a.act.ts).map(a => a.team ? a.team.label : '').filter(Boolean);
+      const all = [...new Set([...teams, ...m.teams.map(t => t.label)])];
+      if (!noTeamPick[acc] || !all.includes(noTeamPick[acc])) noTeamPick[acc] = all[0] || '';
+      const sel = el('select', { id: 'nt' + list[0].fileId }, ...all.map(t => { const o = el('option', { value: t }, t + (teams.includes(t) ? '' : '（這個帳號沒用過）')); if (t === noTeamPick[acc]) o.selected = true; return o; }));
+      sel.addEventListener('change', () => { noTeamPick[acc] = sel.value; });
+      const who = acc.startsWith('#') ? '（公開精簡版不顯示帳號）' : acc;
+      return el('li', {},
+        el('div', { class: 'c-row' }, el('span', { class: 'st st-blocked' }, '沒填 TEAM'), el('b', {}, who), el('span', { class: 'muted' }, `${list.length} 筆 · 最新 ${ago(list[0].ts)}`)),
+        el('p', { class: 'c-note' }, list.slice(0, 3).map(r => r.topic).join('、') + (list.length > 3 ? '…' : '')),
+        isAdmin ? el('div', { class: 'm-row' }, el('label', { for: sel.id }, '歸到'), sel,
+          armed('nt:' + acc, `改正 ${list.length} 筆`, '再按一次確認', () => { const t = noTeamPick[acc]; if (t) retagFiles(list.map(r => r.fileId), t, null); }, 'btn sm primary')) : null);
+    }));
+  }
+  function renderTodoDrawer(m) {
+    const host = $('drawerHost'), t = m.todo;
+    const closeBtn = el('button', { class: 'close', type: 'button', 'aria-label': '關閉', onclick: closeDrawer }, '×');
+    const sect = (title, list, hint, body) => list.length ? el('div', { class: 'sect' }, el('h2', {}, title, el('span', { class: 'badge' }, String(list.length))), hint ? el('p', { class: 'hint' }, hint) : null, body) : null;
+    const goneTag = c => t.toGone(c) ? el('p', { class: 'hint warn' }, '收件人已超過 ' + DISMISS_DAYS + ' 天沒有消息（可能已離開），這條指令大概不會有人做。') : null;
+    const cmdRow = c => { const li = cmdItem(c, partyName(c.cmd.to)); const g = goneTag(c); if (g) li.append(g);
+      const a = m.accounts.find(q => isMe(c.cmd.to, q)); if (a) li.append(el('div', { class: 'm-row' }, el('button', { class: 'btn sm', type: 'button', onclick: () => openDrawer(a.key) }, `看 ${a.nick} 的側欄 ›`))); return li; };
+    const meetRow = (q, tag, cls, extra) => el('li', {}, el('button', { class: 'mrow', type: 'button', onclick: () => openMeetings(q.id) },
+      el('span', { class: 'st ' + cls }, tag), el('b', {}, q.title), el('span', { class: 'muted' }, extra)));
+    const body = el('div', { class: 'form' },
+      publicHint(),
+      !isAdmin ? el('div', { class: 'sect' }, el('p', { class: 'hint' }, '管理登入後，可以直接在這裡核准、駁回、裁示與改正 TEAM。'), el('div', { class: 'm-row' }, el('button', { class: 'btn sm', type: 'button', onclick: openAdmin }, '管理登入'))) : null,
+      !t.n ? el('p', { class: 'hint' }, '目前沒有等你處理的事，大家都在正常工作。') : null,
+      sect('待裁示的會議結論', t.rulings, '主持人寫好結論，等你按「核准執行／修正後核准／不通過」。', el('ul', { class: 'mlist' }, ...t.rulings.map(q => meetRow(q, '待裁示', 'st-awaiting_approval', `${(q.minutes.actions || []).length} 項待辦`)))),
+      sect('待核准的指令', t.approvals, '對外寄信、公開發布、花錢、以老師名義對外承諾的工作會停在這裡等你。', el('ul', { class: 'clist' }, ...t.approvals.map(cmdRow))),
+      sect('待核准的會議請求', t.reqs, null, el('ul', { class: 'clist' }, ...t.reqs.map(r => reqItem(r, m)))),
+      sect('待核准的專案請求', t.projReqs, null, el('ul', { class: 'clist' }, ...t.projReqs.map(r => projReqItem(r, m)))),
+      sect('卡住的指令', t.blocked, '代理人回報做不下去，回報說明裡通常寫了要你回答或提供什麼。', el('ul', { class: 'clist' }, ...t.blocked.map(cmdRow))),
+      sect('已過期限的會議', t.overdue, '期限到了還沒有結論；可以到會議頁發言催促，或等主持人收尾。', el('ul', { class: 'mlist' }, ...t.overdue.map(q => meetRow(q, '逾期', 'st-blocked', `期限 ${fmtFull.format(q.deadline).slice(5)}`)))),
+      sect(`收到超過 ${SLOW_DAYS} 天還沒完成的指令`, t.slow, null, el('ul', { class: 'clist' }, ...t.slow.map(cmdRow))),
+      sect('沒填 TEAM 的工作紀錄', t.noTeam, '這些紀錄沒有 TEAM，看板不知道要算在哪一位代理人身上。改正會用正確的 TEAM 重新存一份，原檔移到 Drive 垃圾桶（30 天內可還原）。', noTeamBox(m)),
+      opBusy ? el('p', { class: 'm-status', 'aria-live': 'polite' }, opBusy) : null,
+      !opBusy && opMsg ? el('p', { class: 'm-status ' + (opMsg.bad ? 'bad' : 'ok'), 'aria-live': 'polite' }, opMsg.text) : null);
+    const scroll = host.querySelector('.d-body')?.scrollTop || 0;
+    host.replaceChildren(
+      el('div', { class: 'scrim', onclick: closeDrawer }),
+      el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'tTitle' },
+        el('div', { class: 'd-head' }, el('div', { class: 'd-title' }, el('span', { class: 'r-topic', id: 'tTitle' }, '老師待辦'), el('span', { class: 'sub' }, t.n ? `${t.n} 件等你處理` : '目前沒有')), el('div', { class: 'd-tools' }, closeBtn)),
+        el('div', { class: 'd-body' }, body)));
+    host.querySelector('.d-body').scrollTop = scroll;
+    if (!host.contains(document.activeElement)) closeBtn.focus();
+  }
   // ---------- admin sign-in (password is checked by the Apps Script; kept only in this browser) ----------
   function renderAdminDrawer(m) {
     const host = $('drawerHost');
@@ -852,17 +931,9 @@
     let body, readForm = null;
     if (isAdmin) body = el('div', { class: 'form' },
       el('p', { class: 'hint' }, '這個瀏覽器已進入管理模式：可以發起會議、以老師身分發言、下指令、核准指令，以及在人物側欄按「管理」改 TEAM 或移除紀錄。'),
-      el('div', { class: 'sect' }, el('h2', {}, '待核准的指令', m && m.awaiting.length ? el('span', { class: 'badge' }, String(m.awaiting.length)) : null),
-        el('p', { class: 'hint' }, '只有對外寄信、公開發布、花錢、以老師名義對外承諾的工作會停在這裡等你；其他工作代理人收到就做。'),
-        m && m.awaiting.length ? el('ul', { class: 'clist' }, ...m.awaiting.map(c => cmdItem(c, partyName(c.cmd.to)))) : el('p', { class: 'hint' }, '目前沒有。')),
-      el('div', { class: 'sect' }, el('h2', {}, '待核准的會議請求', m && m.pendingReqs.length ? el('span', { class: 'badge' }, String(m.pendingReqs.length)) : null),
-        el('p', { class: 'hint' }, '代理人想找其他人開會時會提出請求；核准後系統依請求內容開會。'),
-        m && m.pendingReqs.length ? el('ul', { class: 'clist' }, ...m.pendingReqs.map(r => reqItem(r, m))) : el('p', { class: 'hint' }, '目前沒有。')),
-      el('div', { class: 'sect' }, el('h2', {}, '待裁示的會議結論', m && m.awaitingRulings.length ? el('span', { class: 'badge' }, String(m.awaitingRulings.length)) : null),
-        m && m.awaitingRulings.length ? el('ul', { class: 'mlist' }, ...m.awaitingRulings.map(q => el('li', {}, el('button', { class: 'mrow', type: 'button', onclick: () => openMeetings(q.id) },
-          el('span', { class: 'st st-awaiting_approval' }, '待裁示'), el('b', {}, q.title), el('span', { class: 'muted' }, `${(q.minutes.actions || []).length} 項待辦`))))) : el('p', { class: 'hint' }, '目前沒有。')),
-      el('div', { class: 'sect' }, el('h2', {}, '待核准的專案請求', m && m.pendingProjReqs.length ? el('span', { class: 'badge' }, String(m.pendingProjReqs.length)) : null),
-        m && m.pendingProjReqs.length ? el('ul', { class: 'clist' }, ...m.pendingProjReqs.map(r => projReqItem(r, m))) : el('p', { class: 'hint' }, '目前沒有。')),
+      el('div', { class: 'sect' }, el('h2', {}, '等你處理的事', m && m.todo.n ? el('span', { class: 'badge' }, String(m.todo.n)) : null),
+        el('p', { class: 'hint' }, '待裁示的結論、待核准的指令與請求、卡住或拖太久的指令、逾期的會議、沒填 TEAM 的紀錄，都集中在「老師待辦」。'),
+        el('div', { class: 'm-row' }, el('button', { class: 'btn primary', type: 'button', onclick: openTodo }, '打開老師待辦'))),
       el('div', { class: 'm-row' }, el('button', { class: 'btn', type: 'button', onclick: () => { isAdmin = false; adminKey = ''; lsDel(LS_KEY); adminMsg = null; render(); } }, '登出管理模式')));
     else {
       const inp = el('input', { id: 'adminPass', type: 'password', autocomplete: 'current-password', placeholder: 'Apps Script 指令碼屬性 ADMIN_KEY 的值' });

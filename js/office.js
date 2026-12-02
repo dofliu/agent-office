@@ -101,7 +101,7 @@ applyTheme();
 new MutationObserver(() => relabelAll()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
 // ---------- floor state ----------
-let lastMeetings = [], lastProjects = [];
+let lastMeetings = [], lastProjects = [], lastTodo = null;   // lastTodo：app.js 的老師待辦摘要（大螢幕的待辦頁）
 let meetAssign = new Map();   // meeting_id -> meeting room
 let floor = null;             // current built scene
 let layoutSig = '', lastPortrait = null;
@@ -321,13 +321,14 @@ function drawSlide(x, p) {
 // meeting in progress, then the slides of meetings that ended (awaiting the teacher's ruling first).
 function bigPages() {
   const live = lastMeetings.filter(q => q.open && meetAssign.has(q.id)).sort((a, b) => b.lastTs - a.lastTs).slice(0, 2);
-  return [{ kind: 'kanban' }, ...live.map(q => ({ kind: 'live', q })), ...slideDeck()];
+  return [{ kind: 'kanban' }, ...(lastTodo && lastTodo.n ? [{ kind: 'todo' }] : []), ...live.map(q => ({ kind: 'live', q })), ...slideDeck()];
 }
 function drawBig() {
   const b = floor && floor.big; if (!b) return;
   const pages = bigPages(), i = ((slideIndex(performance.now() / 1000) % pages.length) + pages.length) % pages.length, page = pages[i];
   b.page = page; b.pageNo = [i + 1, pages.length]; b.meetingId = page.q ? page.q.id : null;
   if (page.kind === 'kanban') return drawKanban(b);
+  if (page.kind === 'todo') return drawTodo(b);
   const sig = JSON.stringify(page.kind === 'live' ? ['live', page.q.id, page.q.msgs.length, page.q.title, i, pages.length] : ['slide', page.q.id, page.kind, page.from || 0, page.of, slideStatus(page.q)[0], i, pages.length]);
   if (sig === b.sig) return; b.sig = sig;
   const x = b.ctx; x.textBaseline = 'middle';
@@ -371,6 +372,22 @@ function drawKanban(b) {
     if (w) { x.fillStyle = colorOf(a.group); x.fillRect(bx, y - rr * .2, bw * w / max, rr * .4); }
     x.fillStyle = w ? U.dInk : U.dMute2; x.font = `800 ${f2}px ${F}`; x.textAlign = 'right'; x.fillText(String(w), RX + RW - 50, y);
     x.fillStyle = U.dMute2; x.font = `500 ${Math.round(f2 * .78)}px ${F}`; x.fillText(mt ? `會${mt}` : '', RX + RW - 12, y); x.textAlign = 'left'; });
+  pageDots(x, b); b.tex.needsUpdate = true;
+}
+const TODO_C = { '待裁示': 'warn', '待核准': 'warn', '會議請求': 'brand', '專案請求': 'brand', '卡住': 'bad', '會議逾期': 'bad', '拖太久': 'mute', '沒填 TEAM': 'mute' };
+function drawTodo(b) {   // 老師待辦：等老師決定的事與卡住、逾期的事
+  const td = lastTodo || { n: 0, lines: [] }, sig = 't' + JSON.stringify([td, b.pageNo, themeName]); if (sig === b.sig) return; b.sig = sig;
+  const x = b.ctx; x.fillStyle = U.paper; x.fillRect(0, 0, 1024, 576); x.textBaseline = 'middle';
+  x.fillStyle = U.warn; x.beginPath(); x.roundRect(40, 30, 64, 64, 18); x.fill();
+  x.fillStyle = U.onBrand; x.font = `800 40px ${F}`; x.textAlign = 'center'; x.fillText(String(td.n), 72, 63); x.textAlign = 'left';
+  x.fillStyle = U.ink; x.font = `800 42px ${F}`; x.fillText('老師待辦', 124, 50);
+  x.fillStyle = U.mute; x.font = `500 22px ${F}`; x.fillText('點大螢幕 →「打開老師待辦」，可以直接核准、裁示或改正', 124, 84);
+  x.fillStyle = U.line; x.fillRect(40, 116, 944, 2);
+  td.lines.forEach(([tag, text], i) => { const y = 156 + i * 52;
+    x.font = `800 20px ${F}`; const w = x.measureText(tag).width + 28; x.fillStyle = U[TODO_C[tag] || 'mute']; x.beginPath(); x.roundRect(40, y - 18, w, 36, 18); x.fill();
+    x.fillStyle = U.onBrand; x.fillText(tag, 54, y + 1);
+    x.fillStyle = U.ink; x.font = `500 26px ${F}`; x.fillText(wrapText(x, text, 940 - w - 20, 1)[0] || '', 40 + w + 18, y + 1); });
+  if (td.more) { x.fillStyle = U.mute; x.font = `500 22px ${F}`; x.fillText(`還有 ${td.more} 件…`, 40, 156 + td.lines.length * 52); }
   pageDots(x, b); b.tex.needsUpdate = true;
 }
 function drawLive(x, q) {   // a meeting in progress: title, who, the last three messages
@@ -733,7 +750,7 @@ function upsert(g, i) {
 function relabelAll() { if (floor || lastGroups.length) update(lastGroups, lastOpts); }
 
 function update(groups, opts = {}) {
-  lastGroups = groups; lastOpts = { fresh: opts.fresh || new Set(), active: opts.active !== false }; lastMeetings = opts.meetings || lastMeetings; lastProjects = opts.projects || lastProjects;
+  lastGroups = groups; lastOpts = { fresh: opts.fresh || new Set(), active: opts.active !== false }; lastMeetings = opts.meetings || lastMeetings; lastProjects = opts.projects || lastProjects; lastTodo = opts.todo || lastTodo;
   const sig = JSON.stringify([groups.length, themeName]);
   if (sig !== layoutSig || !floor) {
     layoutSig = sig;
@@ -981,7 +998,8 @@ function bigItems(items, obj, confirm = false, msg = null) {
   const again = (c, m) => () => { const it = []; bigItems(it, obj, c, m); it.push(backItem()); const f = focusFace(obj, b.w, b.h), narrow = aspect < 1, fz = slideFreeze;
     showMenu('大螢幕', pageTitle(b.page), it, () => narrow ? f.c.clone().setY(f.c.y - b.h / 2) : f.c.clone().addScaledVector(f.right, b.w / 2 + .15), false, narrow); slideFreeze = fz; return true; };
   if (msg) items.push({ label: msg.text, cls: msg.bad ? 'mut' : 'pri', disabled: true, run: () => {} });
-  if (page && page.kind !== 'kanban' && page.kind !== 'live') {
+  if (page && page.kind === 'todo' && br && br.todo) items.push({ label: '打開老師待辦', cls: 'pri', run: () => br.todo() });
+  if (page && page.q && page.kind !== 'live') {
     const r = br && br.ruling ? br.ruling(page.q.id) : null;
     if (r && r.awaiting && !msg) {
       if (!r.admin) items.push({ label: '管理登入後可在這裡核准', cls: 'pri', run: () => { if (br.login) br.login(); } });
@@ -998,7 +1016,7 @@ function bigItems(items, obj, confirm = false, msg = null) {
   else items.push({ label: '打開會議列表', run: () => { if (br) br.meetings('list'); } });
   if (window.AGENT_OFFICE_PLAN) items.push({ label: '打開規劃頁', run: openPlan });
 }
-const pageTitle = p => !p ? '' : p.kind === 'kanban' ? '研究室看板：狀態與今日排名' : p.kind === 'live' ? '會議中：' + p.q.title : '會議簡報：' + p.q.title;
+const pageTitle = p => !p ? '' : p.kind === 'kanban' ? '研究室看板：狀態與今日排名' : p.kind === 'todo' ? '老師待辦' : p.kind === 'live' ? '會議中：' + p.q.title : '會議簡報：' + p.q.title;
 function screenMenu(obj) {
   const b = floor.big, f = focusFace(obj, b.w, b.h), items = [];
   bigItems(items, obj); items.push(backItem());

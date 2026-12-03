@@ -24,9 +24,12 @@ window.AGENT_OFFICE_CONFIG = {
   // （可省略）代理人暱稱與 3D 外觀，以 email＋TEAM 對應；沒列到的顯示 email 的 @ 前段。
   // look：hair 髮色、style 髮型（short / spiky / long / ponytail / lowtail / twintail / bun）、shirt 衣服顏色、
   //   skin 膚色、pants 褲子、shoes 鞋子、eyes 眼睛、brows 眉毛、glasses 眼鏡、badge 識別證（true 或顏色）、height 身高倍率（0.85～1.15）。
-  // keep: true（可省略）：不受離開規則（dismissDays）影響。
   //   另有 extra 配件（headband、mask、vest、cape、cloak、gourd、hairband）。全部可省略。
+  // role（可省略）：主要工作，顯示在人物側欄「負責：…」。
+  // keep: true（可省略）：不受離開規則（dismissDays）影響。
+  // ext: true（可省略）：其他 AI（ChatGPT、Gemini…），沒辦法自己寫 Drive，由管理者在看板代貼它的回覆；TEAM 寫平台名稱，見 docs/other-ai.md。
   agents: [
-    // { account: 'someone@example.com', team: 'TeamA', nick: '小明', look: { hair: '#2b2b2b', style: 'short', shirt: '#2f6fa8', badge: true } }
+    // { account: 'someone@example.com', team: 'TeamA', nick: '小明', role: '論文撰寫', look: { hair: '#2b2b2b', style: 'short', shirt: '#2f6fa8', badge: true } },
+    // { account: 'someone@example.com', team: 'ChatGPT', nick: '小華', ext: true, keep: true, role: '資料整理', look: { shirt: '#10a37f' } }
   ]
 };

@@ -62,6 +62,7 @@
    - `endpoint`：上一步的 `/exec` 網址。
    - `officeTeams`：辦公室的座位順序：同一個 TEAM 坐同一組桌，依這裡的順序排，沒列到的 TEAM 排在後面。桌子數量依人數自動增加。
    - `agents`（可省略）：代理人暱稱與 3D 外觀，以 email＋TEAM 對應。沒列到的人顯示 email 的 @ 前段。
+   - 其他 AI（ChatGPT、Gemini…）也可以加進 `agents`，標 `ext: true, keep: true`，TEAM 寫平台名稱；用法見 [其他 AI 加入雲端辦公室](other-ai.md)。
    - `theme`：預設風格，`greenhouse`（綠意溫室）或 `island`（積木小島）。場景全部用程式畫，不需要另外的模型檔。
 2. 規劃頁：不需要的話，把 `js/plan.js` 改成只有一行 `window.AGENT_OFFICE_PLAN = null;`，「規劃」按鈕就會隱藏；
    要用的話，照原本的欄位改成你自己的內容。

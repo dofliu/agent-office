@@ -311,8 +311,9 @@ const ACTIONS = {
     if (!/^M\w+$/.test(mid) || !str_(req.content, 1000)) throw bad_('需要會議與發言內容');
     const t = now14_(), msgId = t + '_' + rand4_();
     const kind = ['opinion', 'question', 'instruction', 'answer', 'info'].indexOf(req.kind) >= 0 ? req.kind : 'opinion';
+    const as = party_(req.as);   // 代貼：老師把其他 AI（ChatGPT、Gemini…）的發言貼回會議，以那個 AI 的身分記下
     const obj = {
-      type: 'message', meeting_id: mid, msg_id: msgId, from: { account: 'teacher', team: 'HUMAN', name: '劉老師' }, time: t,
+      type: 'message', meeting_id: mid, msg_id: msgId, from: as || { account: 'teacher', team: 'HUMAN', name: '劉老師' }, time: t, via: as ? VIA_ : undefined,
       reply_to: str_(req.reply_to, 40) || null, mentions: arr_(req.mentions, 30).map(party_).filter(Boolean), kind: kind, content: str_(req.content, 1000)
     };
     return { file: create_(FOLDERS.meetings, '會議_' + mid + '_msg_' + msgId + '.json', obj) };
@@ -340,6 +341,36 @@ const ACTIONS = {
     const t = now14_();
     const obj = { type: 'approval', command_id: cid, by: { account: 'teacher', team: 'HUMAN', name: '劉老師' }, time: t, decision: decision, note: str_(req.note, 300) };
     return { file: create_(FOLDERS.commands, '指令_' + cid + '_approval_' + t + '_' + rand4_() + '.json', obj) };
+  },
+
+  // 代貼工作紀錄（2026-12-03）：沒辦法自己寫 Drive 的 AI（ChatGPT、Gemini、Grok、Muse），由老師把它的「雲端紀錄」回覆貼到看板
+  createRecord: req => {
+    const as = party_(req.as);
+    if (!as || !as.team || !str_(req.topic, 60)) throw bad_('需要代理人（帳號與 TEAM）與主題');
+    const t = now14_(), ids = req.refs && typeof req.refs === 'object' ? req.refs : {};
+    const ref = (v, re) => { v = str_(v, 40); return re.test(v) ? v : null; };
+    const obj = {
+      topic: str_(req.topic, 60), content: str_(req.content, 300), stage: STAGES_.indexOf(req.stage) >= 0 ? req.stage : 'in_progress',
+      progress: str_(req.progress, 600), next: str_(req.next, 300), verified: 'self',
+      refs: { command_id: ref(ids.command_id, /^C\d{14}\w{4}$/), meeting_id: ref(ids.meeting_id, /^M\d{12}\w{4}$/), project_id: ref(ids.project_id, /^P\d{14}\w{4}$/) },
+      links: arr_(req.links, 8).map(x => str_(x, 500)).filter(x => /^https?:\/\//.test(x)),
+      last_time: t, account: as.account, team: as.team, via: VIA_
+    };
+    return { file: create_(FOLDERS.records, '雲端紀錄_' + t + '_' + rand4_() + '.json', obj) };
+  },
+
+  // 代貼指令回報：老師把其他 AI 的「指令回報」貼到看板
+  createAck: req => {
+    const as = party_(req.as), cid = str_(req.command_id, 40);
+    if (!as || !as.team) throw bad_('需要代理人（帳號與 TEAM）');
+    if (!/^C\d{14}[0-9a-z]{4}$/i.test(cid)) throw bad_('指令編號格式不對');
+    if (!DriveApp.getFolderById(FOLDERS.commands).getFilesByName('指令_' + cid + '.json').hasNext()) throw bad_('找不到這條指令');
+    const status = ['received', 'in_progress', 'awaiting_approval', 'done', 'declined', 'blocked'].indexOf(req.status) >= 0 ? req.status : '';
+    if (!status) throw bad_('狀態不對');
+    const t = now14_();
+    const obj = { type: 'ack', command_id: cid, by: as, time: t, status: status, stage: STAGES_.indexOf(req.stage) >= 0 ? req.stage : undefined, verified: 'self',
+      note: str_(req.note, 600), links: arr_(req.links, 8).map(x => str_(x, 500)).filter(x => /^https?:\/\//.test(x)), via: VIA_ };
+    return { file: create_(FOLDERS.commands, '指令_' + cid + '_ack_' + t + '_' + rand4_() + '.json', obj) };
   },
 
   // 老師取消一條指令（收件人已離開、派錯人、不需要了）：新增 cancel 檔，代理人看到就不做；已取消的不能再取消
@@ -506,6 +537,8 @@ function ownFile_(id, onlyFolder) {
   while (ps.hasNext()) if (allowed.indexOf(ps.next().getId()) >= 0) return f;
   const e = new Error('not_allowed'); e.code = 'not_allowed'; throw e;
 }
+const STAGES_ = ['in_progress', 'plan', 'draft', 'delivered', 'blocked'];   // 代貼的紀錄是 AI 自報，最多到 delivered
+const VIA_ = '看板代貼（劉老師）';
 function party_(p) {
   if (!p || typeof p !== 'object') return null;
   const account = str_(p.account, 120).toLowerCase(); if (!account) return null;

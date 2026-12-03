@@ -40,6 +40,7 @@
   let pwFocused = false;                       // 打開登入面板時只自動聚焦一次（手機上反覆聚焦會一直跳鍵盤、重繪）   // 讀取密碼：Apps Script 設了 READ_KEY 時，沒密碼只拿到公開精簡版
   let planOpen = false, openProj = null, projForm = null, projMsg = null;   // openProj: 'list' 或專案 ID
   let lastGone = [];   // 最近一次 model() 算出的已離開代理人（取消指令時寫原因用）
+  let pasteDraft = {}, pasteMsg = null, pasteBusy = '', copyMsg = null;   // 代貼其他 AI 的回覆；「複製給 AI」的結果
   let todoOpen = false, noTeamPick = {};   // 老師待辦面板；沒填 TEAM 的紀錄要歸到哪個 TEAM（依帳號）
   let openMeet = null, meetForm = null, teacherMsg = {}, cmdDraft = {}, sendBusy = '', sendMsg = null;
   let syncing = false, lastAttempt = 0, openAccount = null, blocked = false;
@@ -106,15 +107,18 @@
   const nickTeam = t => String(t || '').replace(/^(team|personal)\s+/i, '').trim().toLowerCase();
   const NICKS = new Map((CFG.agents || []).filter(x => x && x.account && x.nick).map(x => [String(x.account).trim().toLowerCase() + '|' + nickTeam(x.team), x]));
   // 公開精簡版的 email 是雜湊碼（'#' + SHA-256 前 10 碼，見 Code.gs 的 hashAcc_）；把設定裡的 email 算一次對照
-  const HASHED = new Map();
+  const HASHED = new Map(), HASH_OF = new Map();   // HASHED：雜湊碼 → email；HASH_OF：email → 雜湊碼
   const hashReady = (async () => { try { for (const x of CFG.agents || []) { if (!x || !x.account) continue; const e = String(x.account).trim().toLowerCase();
-    const b = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(e))); HASHED.set('#' + [...b.slice(0, 5)].map(v => v.toString(16).padStart(2, '0')).join(''), e); } } catch (e) {} })();
+    const b = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(e))); const h = '#' + [...b.slice(0, 5)].map(v => v.toString(16).padStart(2, '0')).join(''); HASHED.set(h, e); HASH_OF.set(e, h); } } catch (e) {} })();
   function agentCfg(account, team) {
     const a0 = String(account || '').trim().toLowerCase(), a = HASHED.get(a0) || a0, hit = NICKS.get(a + '|' + nickTeam(team));
     if (hit || (team && team !== '*')) return hit || null;
     const all = [...NICKS].filter(([k]) => k.startsWith(a + '|'));   // no TEAM given: only if the email is unambiguous
     return all.length === 1 ? all[0][1] : null;
   }
+  // 其他 AI（config 的 ext：ChatGPT、Gemini、Grok、Muse）：沒辦法自己寫 Drive，由老師代貼它們的回覆
+  const EXT = (CFG.agents || []).filter(x => x && x.ext && x.account && x.team);
+  const extOf = p => { const c = p && p.team !== 'HUMAN' && agentCfg(p.account, p.team); return c && c.ext ? c : null; };
   const nickOf = (account, team) => { const c = agentCfg(account, team); return c ? c.nick : String(account || '').split('@')[0]; };
   // 同一個帳號在不同 TEAM 用同一個暱稱（2026-11-03 員工形象決議），會議與指令裡的名字加上 TEAM 才分得出來
   const teamShort = t => String(t || '').replace(/^(team|personal)\s+/i, '').trim();
@@ -130,6 +134,7 @@
   const fmtClock = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false });
   const fmtDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
   function rel(ts) {
+    if (!ts) return '—';
     const d = Date.now() - ts;
     if (d < 60e3) return '剛剛';
     if (d < 3600e3) return Math.floor(d / 60e3) + ' 分鐘前';
@@ -151,6 +156,7 @@
       const label = (r.team || '').replace(/^team\s+/i, '').trim() || '未標示';
       spell[k] = spell[k] || {}; spell[k][label] = (spell[k][label] || 0) + 1;
     }
+    for (const x of EXT) { const k = teamKey(x.team); if (teamCounts[k] == null) { teamCounts[k] = 0; spell[k] = { [x.team]: 1 }; } }   // 其他 AI 還沒有紀錄時也有 TEAM
     const teams = Object.keys(teamCounts).sort((a, b) => teamCounts[b] - teamCounts[a] || a.localeCompare(b));
     const teamInfo = {};
     teams.forEach((k, i) => {
@@ -164,9 +170,15 @@
       list.sort((a, b) => b.ts - a.ts);
       const latest = list[0], tk = teamKey(latest.team);
       const cfg = agentCfg(latest.account, latest.team);
-      return { key, account: latest.account, nick: cfg ? cfg.nick : latest.account.split('@')[0], look: cfg && cfg.look || null, teamKey: tk, list, latest, team: teamInfo[tk], total: list.length, week: list.filter(r => r.ts >= weekAgo).length,
+      return { key, account: latest.account, nick: cfg ? cfg.nick : latest.account.split('@')[0], look: cfg && cfg.look || null, role: cfg && cfg.role || '', ext: !!(cfg && cfg.ext), teamKey: tk, list, latest, team: teamInfo[tk], total: list.length, week: list.filter(r => r.ts >= weekAgo).length,
         ...todayCounts(list.filter(r => fmtDay.format(r.ts) === todayStr)) };
-    }).sort((a, b) => a.account.localeCompare(b.account) || a.team.label.localeCompare(b.team.label));
+    });
+    // 其他 AI 還沒有任何紀錄時，也要出現在辦公室（老師才能點它、代貼回覆）
+    for (const x of EXT) { const e = String(x.account).trim().toLowerCase(), acc = state.public ? (HASH_OF.get(e) || e) : e, tk = teamKey(x.team), key = acc + '|' + tk;
+      if (accounts.some(a => a.key === key)) continue;
+      accounts.push({ key, account: acc, nick: x.nick, look: x.look || null, role: x.role || '', ext: true, teamKey: tk, list: [], latest: { ts: 0, topic: '還沒有紀錄', content: '', team: x.team, account: acc },
+        team: teamInfo[tk], total: 0, week: 0, todayWork: 0, todayMeet: 0 }); }
+    accounts.sort((a, b) => a.account.localeCompare(b.account) || a.team.label.localeCompare(b.team.label));
     // meetings
     const meetings = new Map();
     const mget = id => { if (!meetings.has(id)) meetings.set(id, { id, agenda: null, msgs: [], minutes: null, rulings: [] }); return meetings.get(id); };
@@ -258,11 +270,11 @@
     const toGone = c => gone.some(a => isMe(c.cmd.to, a)); lastGone = gone;
     const todo = { rulings: mlist.filter(x => x.awaitingRuling), approvals: clist.filter(c => c.view === 'awaiting_approval'), reqs: rlist.filter(r => r.status === 'pending'),
       projReqs: pqlist.filter(r => r.status === 'pending'), blocked: clist.filter(c => c.view === 'blocked'),
-      slow: clist.filter(c => ['new', 'received', 'in_progress'].includes(c.view) && Date.now() - c.cmd.ts > SLOW_DAYS * 86400e3),
+      slow: clist.filter(c => ['new', 'received', 'in_progress'].includes(c.view) && Date.now() - c.cmd.ts > SLOW_DAYS * 86400e3 && !extOf(c.cmd.to)),   // 其他 AI 要等老師去叫它，不算拖太久
       overdue: mlist.filter(x => x.overdue), noTeam, toGone };
     todo.n = todo.rulings.length + todo.approvals.length + todo.reqs.length + todo.projReqs.length + todo.blocked.length + todo.slow.length + todo.overdue.length + (noTeam.length ? 1 : 0);
     const today = fmtDay.format(Date.now());
-    return { todo, gone, recCount: allRecs.length, recs, meetings: mlist, commands: clist, awaiting: clist.filter(c => c.view === 'awaiting_approval'), awaitingRulings: mlist.filter(x => x.awaitingRuling), requests: rlist, pendingReqs: rlist.filter(r => r.status === 'pending'), projects: plist, projReqs: pqlist, pendingProjReqs: pqlist.filter(r => r.status === 'pending'), teams: teams.map(k => teamInfo[k]).filter(t => active.some(a => a.teamKey === t.key)), teamInfo, accounts: active, emails: new Set(allRecs.map(r => r.account)).size, today: allRecs.filter(r => fmtDay.format(r.ts) === today).length };
+    return { todo, gone, recCount: allRecs.length, recs, meetings: mlist, commands: clist, awaiting: clist.filter(c => c.view === 'awaiting_approval'), awaitingRulings: mlist.filter(x => x.awaitingRuling), requests: rlist, pendingReqs: rlist.filter(r => r.status === 'pending'), projects: plist, projReqs: pqlist, pendingProjReqs: pqlist.filter(r => r.status === 'pending'), teams: teams.map(k => teamInfo[k]).filter(t => active.some(a => a.teamKey === t.key)), teamInfo, accounts: active, emails: new Set(active.map(a => a.account)).size, today: allRecs.filter(r => fmtDay.format(r.ts) === today).length };
   }
 
   // ---------- render ----------
@@ -517,7 +529,8 @@
           el('div', { class: 'd-title' },
             el('b', { class: 'nick', id: 'dTitle' }, a.nick),
             el('span', { class: 'email' }, a.account.startsWith('#') ? '公開精簡版不顯示 email' : a.account),
-            el('span', { class: 'sub' }, el('span', { class: 'team' }, a.team ? a.team.label : '未標示'), `共 ${a.total} 筆 · 近 7 天 ${a.week} 筆`)),
+            el('span', { class: 'sub' }, el('span', { class: 'team' }, a.team ? a.team.label : '未標示'), a.total ? `共 ${a.total} 筆 · 近 7 天 ${a.week} 筆` : '還沒有紀錄'),
+            a.role ? el('span', { class: 'sub' }, '負責：' + a.role) : null),
           el('div', { class: 'd-tools' }, manageBtn, closeBtn)),
         el('div', { class: 'd-body' },
           publicHint(),
@@ -525,12 +538,13 @@
           a.work.length ? el('div', { class: 'sect' }, el('h2', {}, '工作進度'),
             el('p', { class: 'hint' }, '同一件工作（同一條指令或同一個主題）的多次紀錄與回報合成一張卡：最新狀態、成果連結、階段轉折。'),
             el('ul', { class: 'clist' }, ...a.work.slice(0, 8).map(workCard))) : null,
+          a.ext ? extBox(a, m) : null,
           commandBox(a),
           a.meetings.length ? el('div', { class: 'sect' }, el('h2', {}, '受邀的會議'),
             el('div', { class: 'chiplist' }, ...a.meetings.slice(0, 6).map(x => el('button', { class: 'mchip' + (x.open ? ' open' : ''), type: 'button', onclick: () => openMeetings(x.id) },
               (x.open ? '● ' : '') + x.title)))) : null,
-          el('details', { class: 'sect' }, el('summary', {}, `原始紀錄（最近 ${Math.min(10, a.list.length)} 筆）`),
-          el('ol', { class: 'tl' }, ...items))))
+          a.list.length ? el('details', { class: 'sect' }, el('summary', {}, `原始紀錄（最近 ${Math.min(10, a.list.length)} 筆）`),
+          el('ol', { class: 'tl' }, ...items)) : null))
     );
     host.querySelector('.d-body').scrollTop = scroll;
     if (!host.contains(document.activeElement)) closeBtn.focus();
@@ -565,7 +579,7 @@
     c.note ? el('p', { class: 'c-note' }, c.note) : null,
     c.cmd.needs_approval && c.cmd.approval_reason ? el('p', { class: 'hint' }, '需要核准：' + c.cmd.approval_reason) : null,
     c.cancel ? el('p', { class: 'hint' }, `老師在 ${fmtFull.format(c.cancel.ts).slice(5)} 取消了這條指令` + (c.cancel.note ? '：' + c.cancel.note : '。')) : null,
-    gateButtons(c), cancelButton(c));
+    gateButtons(c), copyCmdButton(c), cancelButton(c));
   // 取消指令（管理模式）：收件人已離開、派錯人或不需要了。新增 cancel 檔，代理人看到就不做；已結束的指令不能取消
   let cancelMsg = null;
   function cancelButton(c) {
@@ -653,7 +667,7 @@
       loginHint('要下指令，'));
     return el('div', { class: 'sect cmdbox' },
       el('h2', {}, '下指令', a.pending ? el('span', { class: 'badge' }, `待處理 ${a.pending}`) : null),
-      el('p', { class: 'hint' }, '指令會存到雲端「指令」資料夾；這個代理人的排程下次執行「雲端會議」時才會看到並回報。'),
+      el('p', { class: 'hint' }, a.ext ? `指令會存到雲端「指令」資料夾。${a.nick} 不會自己來看：送出後按指令旁的「複製給 ${a.nick}」貼到它的對話，再把它的回報貼回上面的「代貼」。` : '指令會存到雲端「指令」資料夾；這個代理人的排程下次執行「雲端會議」時才會看到並回報。'),
       ti, tx, pj,
       el('div', { class: 'm-row' }, el('label', { class: 'ck', for: 'cmdHigh' }, hi, '急件'),
         el('label', { class: 'ck', for: 'cmdGate', title: '只有對外寄信、公開發布、花錢、以老師名義對外承諾時才需要' }, ga, '需要我核准才執行'),
@@ -794,6 +808,7 @@
       ag.project_id && m.projects.find(q => q.id === ag.project_id) ? el('p', { class: 'hint' }, '屬於專案：', el('button', { class: 'btn sm', type: 'button', onclick: () => openProjects(ag.project_id) }, m.projects.find(q => q.id === ag.project_id).title + ' ›')) : null,
       el('p', { class: 'hint' }, `主持人：${partyTeam(ag.host)}　截止：${isNaN(x.deadline) ? '—' : fmtFull.format(x.deadline)}`),
       el('div', { class: 'chiplist' }, ...att.map(p => el('span', { class: 'mchip' + (spoke(p) ? ' open' : '') }, (spoke(p) ? '✓ ' : '') + partyTeam(p)))),
+      meetCopyRow(x, att),
       mins,
       el('h2', {}, `討論（${x.msgs.length}）`),
       msgs.length ? el('ol', { class: 'thread' }, ...msgs) : el('p', { class: 'hint' }, '還沒有人發言。受邀的代理人下次排程執行時會讀議程並發言。'),
@@ -880,6 +895,133 @@
     opBusy = ''; lsSet(LS_CACHE, JSON.stringify(state)); render();
   }
 
+  // ---------- 其他 AI（ChatGPT、Gemini、Grok、Muse）：設定指示、複製指令／會議給它、代貼它的回覆 ----------
+  // 它們沒辦法自己讀寫雲端資料夾：老師把指令或會議「複製給 AI」貼到它的對話，再把它照格式寫的回覆貼回看板，由看板以它的身分寫入。
+  function copyText(text, key, ok) {
+    const done = m => { copyMsg = m; render(); };
+    try { navigator.clipboard.writeText(text).then(() => done({ key, text: ok }), () => done({ key, text: '瀏覽器不讓我自動複製，請手動全選下面的文字複製。', manual: text })); }
+    catch (e) { done({ key, text: '瀏覽器不讓我自動複製，請手動全選下面的文字複製。', manual: text }); }
+  }
+  const copyNote = key => copyMsg && copyMsg.key === key ? el('div', {}, el('p', { class: 'm-status ok' }, copyMsg.text),
+    copyMsg.manual ? (() => { const t = el('textarea', { rows: '6', readonly: '', 'aria-label': '要複製的文字' }); t.value = copyMsg.manual; return t; })() : null) : null;
+  const REC_FMT = '【雲端紀錄】\n主題：（20 字內）\n這次做了：（具體新增了什麼，150 字內）\n階段：進行中／方案／草稿／已交付／卡住（擇一）\n下一步：（或阻礙；沒有就寫「無」）\n相關編號：（指令 C…、會議 M…、專案 P…，沒有就寫「無」）\n連結：（成果連結，沒有就寫「無」）';
+  const ACK_FMT = '【指令回報】\n指令編號：（原樣複製）\n狀態：已收到／進行中／完成／不做／卡住（擇一）\n說明：（做了什麼、成果在哪；不做或卡住要寫原因與需要什麼）\n連結：（沒有就寫「無」）';
+  const SAY_FMT = '【會議發言】\n會議編號：（原樣複製）\n類型：意見／提問／提案／回答／同意／反對／補充（擇一）\n內容：（300 字內；回應別人時寫出對方的名字）';
+  function instructionFor(a) {
+    return `你是「${a.nick}」，劉瑞弘老師研究室「雲端辦公室」的成員（帳號 ${a.account}｜${a.team ? a.team.label : ''}）。` + (a.role ? `你的主要工作：${a.role}。` : '') + `
+辦公室裡還有其他 AI 同事；你沒辦法直接寫入辦公室，老師會把你的回覆貼回看板。遇到下面三種情況，請在回覆最後附上對應的格式區塊（區塊前後可以照常說話，但區塊要完整、欄位名稱不要改）：
+
+1. 老師說「雲端紀錄」：整理這次對話新增的成果。沒有新進展就回「這次沒有新進展」，不要輸出區塊。
+${REC_FMT}
+
+2. 老師貼來【老師的指令】：照指令做。開始、有進度或完成時輸出：
+${ACK_FMT}
+
+3. 老師貼來【會議】：讀完議程與發言後發言一次：
+${SAY_FMT}
+
+規則：編號一律原樣複製，不要自己編；沒做的事不要寫成做了；自己測試的結果寫「自報」；對外寄信、公開發布、花錢、以老師名義對外承諾，要先等老師同意。`;
+  }
+  function cmdPrompt(c) {
+    const x = extOf(c.cmd.to), cm = c.cmd;
+    return `【老師的指令】\n給：${x ? x.nick : partyName(cm.to)}\n指令編號：${c.id}\n標題：${cm.title || ''}\n內容：\n${cm.instruction || ''}\n` +
+      (cm.priority === 'high' ? '（急件）\n' : '') + (cm.needs_approval ? `（需要老師核准才能執行：${cm.approval_reason || '對外動作'}；先寫草稿，回報「待核准」）\n` : '') +
+      `\n請照指令做。開始、有進度或完成時，用下面的格式回報（指令編號原樣複製）：\n${ACK_FMT}`;
+  }
+  function copyCmdButton(c) {
+    const x = extOf(c.cmd.to); if (!x || !isAdmin || ['done', 'declined', 'cancelled'].includes(c.view)) return null;
+    return el('div', {}, el('div', { class: 'm-row' }, el('button', { class: 'btn sm', type: 'button', onclick: () => copyText(cmdPrompt(c), 'cmd:' + c.id, `已複製，貼到「${x.nick}」的對話；它回覆後，把回覆貼回 ${x.nick} 的側欄「代貼」。`) }, `複製給 ${x.nick}`)),
+      copyNote('cmd:' + c.id));
+  }
+  function meetPrompt(x, who) {
+    const ag = x.agenda || {}, att = ag.attendees || [];
+    return `【會議】\n給：${who.nick}\n會議編號：${x.id}\n主題：${x.title}\n` + (ag.goal ? `目標：${ag.goal}\n` : '') +
+      ((ag.agenda || []).length ? '議程：\n' + ag.agenda.map((t, i) => `${i + 1}. ${t}`).join('\n') + '\n' : '') +
+      `主持人：${partyTeam(ag.host)}　與會：${att.map(partyTeam).join('、')}　截止：${isNaN(x.deadline) ? '—' : fmtFull.format(x.deadline)}\n` +
+      (x.msgs.length ? `目前的發言（最近 ${Math.min(12, x.msgs.length)} 則）：\n` + x.msgs.slice(-12).map(q => `- ${partyTeam(q.from)}（${KIND_ZH[q.kind] || q.kind || '發言'}）：${q.content || ''}`).join('\n') + '\n' : '目前還沒有人發言。\n') +
+      `\n請讀完後發言一次（有人點名你時要回答），用下面的格式（會議編號原樣複製）：\n${SAY_FMT}`;
+  }
+  function meetCopyRow(x, att) {
+    if (!isAdmin || !x.open) return null;
+    const ext = att.map(p => extOf(p)).filter(Boolean); if (!ext.length) return null;
+    return el('div', { class: 'sect' }, el('p', { class: 'hint' }, '與會的其他 AI 沒辦法自己來開會：把會議複製給它，再把它的【會議發言】貼回它的側欄「代貼」。'),
+      el('div', { class: 'm-row' }, ...ext.map(c => el('button', { class: 'btn sm', type: 'button', onclick: () => copyText(meetPrompt(x, c), 'meet:' + x.id, `已複製給「${c.nick}」，貼到它的對話。`) }, `複製會議給 ${c.nick}`))),
+      copyNote('meet:' + x.id));
+  }
+  // 解析貼回來的回覆：【雲端紀錄】【指令回報】【會議發言】，一次可以好幾段
+  const STAGE_IN = { '進行中': 'in_progress', '方案': 'plan', '草稿': 'draft', '已交付': 'delivered', '交付': 'delivered', '已驗收': 'delivered', '完成': 'delivered', '卡住': 'blocked' };
+  const ACK_IN = { '已收到': 'received', '收到': 'received', '進行中': 'in_progress', '完成': 'done', '已完成': 'done', '不做': 'declined', '卡住': 'blocked', '待核准': 'awaiting_approval' };
+  const KIND_IN = { '意見': 'opinion', '提問': 'question', '提案': 'proposal', '回答': 'answer', '同意': 'agree', '反對': 'disagree', '補充': 'info' };
+  const PASTE_KEYS = ['主題', '這次做了', '階段', '下一步', '相關編號', '連結', '指令編號', '狀態', '說明', '會議編號', '類型', '內容', '給'];
+  const pick = (map, v) => { v = String(v || '').replace(/[（(].*$/, '').trim(); for (const k of Object.keys(map).sort((a, b) => b.length - a.length)) if (v.startsWith(k) || v === k) return map[k]; return ''; };
+  function parsePaste(text, a, m) {
+    const out = [], re = /【(雲端紀錄|指令回報|會議發言)】([\s\S]*?)(?=【(?:雲端紀錄|指令回報|會議發言|老師的指令|會議)】|$)/g, keyRe = new RegExp('^(' + PASTE_KEYS.join('|') + ')\\s*[：:]\\s*(.*)$');
+    const none = v => !v || /^(無|沒有|none|n\/a|-|—)$/i.test(String(v).trim());
+    const idOf = (v, r) => (r.exec(String(v || '')) || [])[0] || null;
+    const linksOf = v => none(v) ? [] : (String(v).match(/https?:\/\/[^\s)）」』]+/g) || []);
+    let mt;
+    while ((mt = re.exec(String(text || '')))) {
+      const f = {}; let cur = null;
+      for (const raw of mt[2].split(/\r?\n/)) { const line = raw.replace(/\*\*/g, '').replace(/^\s*[-*•]\s*/, ''); const kv = keyRe.exec(line.trim());
+        if (kv) { cur = kv[1]; f[cur] = kv[2].trim(); } else if (cur && line.trim()) f[cur] += '\n' + line.trim(); }
+      if (mt[1] === '雲端紀錄') {
+        const stage = pick(STAGE_IN, f['階段']) || 'in_progress', zh = STAGE_ZH[stage] || '進行中', cat = stage === 'blocked' ? '阻礙' : stage === 'plan' ? '方案' : stage === 'delivered' ? '成果' : '進度';
+        const ids = { command_id: idOf(f['相關編號'], /C\d{14}[0-9a-z]{4}/i), meeting_id: idOf(f['相關編號'], /M\d{12}[0-9a-z]{4}/i), project_id: idOf(f['相關編號'], /P\d{14}[0-9a-z]{4}/i) };
+        const next = none(f['下一步']) ? '' : f['下一步'], did = f['這次做了'] || '';
+        const content = (`【${cat}｜${zh}${/自報/.test(did) ? '・自報' : ''}】${did}` + (next ? `；下一步：${next}` : '') + (ids.command_id || ids.meeting_id ? `；${[ids.command_id, ids.meeting_id].filter(Boolean).join('、')}` : '')).slice(0, 300);
+        out.push({ type: 'rec', topic: (f['主題'] || '').slice(0, 60), progress: did, next, stage, refs: ids, links: linksOf(f['連結']), content,
+          err: !f['主題'] ? '缺「主題」' : !did ? '缺「這次做了」' : '' });
+      } else if (mt[1] === '指令回報') {
+        const cid = idOf(f['指令編號'], /C\d{14}[0-9a-z]{4}/i), status = pick(ACK_IN, f['狀態']), c = cid && m.commands.find(q => q.id === cid);
+        out.push({ type: 'ack', command_id: cid, status, note: f['說明'] || '', links: linksOf(f['連結']), title: c ? c.cmd.title : '',
+          err: !cid ? '缺「指令編號」' : !c ? '找不到這條指令' : !status ? '「狀態」看不懂' : c.cancel ? '這條指令已取消' : '',
+          warn: c && !isMe(c.cmd.to, a) ? '這條指令不是給它的' : '' });
+      } else {
+        const mid = idOf(f['會議編號'], /M\d{12}[0-9a-z]{4}/i), x = mid && m.meetings.find(q => q.id === mid);
+        out.push({ type: 'say', meeting_id: mid, kind: pick(KIND_IN, f['類型']) || 'opinion', content: (f['內容'] || '').slice(0, 1000), title: x ? x.title : '',
+          err: !mid ? '缺「會議編號」' : !x ? '找不到這場會議' : !f['內容'] ? '缺「內容」' : '',
+          warn: x && !x.open ? '會議已經結束' : x && !((x.agenda || {}).attendees || []).some(p => isMe(p, a)) ? '它不在這場會議的與會名單（仍可送出）' : '' });
+      }
+    }
+    return out;
+  }
+  const pasteLine = it => it.type === 'rec' ? `工作紀錄：${it.topic || '（沒有主題）'}（${STAGE_ZH[it.stage] || ''}）`
+    : it.type === 'ack' ? `指令回報：${it.title || it.command_id || '？'} → ${ST_ZH[it.status] || '？'}` : `會議發言：${it.title || it.meeting_id || '？'}（${KIND_ZH[it.kind] || ''}）${String(it.content).slice(0, 30)}…`;
+  function extBox(a, m) {
+    const d = pasteDraft[a.key] || (pasteDraft[a.key] = { text: '', items: null });
+    const head = [el('h2', {}, '代貼它的回覆'),
+      el('p', { class: 'hint' }, `${a.nick}（${a.team ? a.team.label : ''}）沒辦法自己寫入雲端辦公室。第一次先在它那邊貼上「設定指示」（ChatGPT 放自訂指令或專案、Gemini 放 Gem、Grok 和 Muse 放自訂指示）。之後跟它說「雲端紀錄」，或把指令、會議「複製給」它，再把它的回覆整段貼到這裡。`)];
+    if (!isAdmin) return el('div', { class: 'sect' }, ...head, loginHint('要代貼，'));
+    const ta = el('textarea', { id: 'pasteText', rows: '6', placeholder: '把它的回覆整段貼上，裡面的【雲端紀錄】【指令回報】【會議發言】會被找出來（一次可以好幾段）' }); ta.value = d.text;
+    ta.addEventListener('input', () => { d.text = ta.value; d.items = null; });
+    const items = d.items, good = items ? items.filter(it => !it.err) : [];
+    return el('div', { class: 'sect form' }, ...head,
+      el('div', { class: 'm-row' }, el('button', { class: 'btn sm', type: 'button', onclick: () => copyText(instructionFor(a), 'ins:' + a.key, `已複製「${a.nick}」的設定指示，貼到它的自訂指令（只要一次）。`) }, '複製設定指示')),
+      copyNote('ins:' + a.key),
+      el('label', { for: 'pasteText' }, '它的回覆'), ta,
+      el('div', { class: 'm-row' }, el('button', { class: 'btn sm', type: 'button', onclick: () => { d.items = parsePaste(d.text, a, m); pasteMsg = null; render(); } }, '檢查內容'),
+        good.length ? el('button', { class: 'btn sm primary', type: 'button', disabled: pasteBusy ? '' : null, onclick: () => sendPaste(a, m) }, pasteBusy || `以 ${a.nick} 的身分送出 ${good.length} 筆`) : null),
+      items ? (items.length ? el('ul', { class: 'clist' }, ...items.map(it => el('li', {}, el('div', { class: 'c-row' }, el('span', { class: 'st ' + (it.err ? 'st-blocked' : 'st-done') }, it.err ? '不會送' : '會送出'), el('span', {}, pasteLine(it))),
+          it.err ? el('p', { class: 'hint warn' }, it.err) : it.warn ? el('p', { class: 'hint warn' }, it.warn) : null)))
+        : el('p', { class: 'hint warn' }, '沒找到【雲端紀錄】【指令回報】【會議發言】區塊。請確認它有照設定指示的格式回覆。')) : null,
+      pasteMsg && pasteMsg.key === a.key ? el('p', { class: 'm-status ' + (pasteMsg.bad ? 'bad' : 'ok') }, pasteMsg.text) : null);
+  }
+  async function sendPaste(a, m) {
+    const d = pasteDraft[a.key]; if (!isAdmin || pasteBusy || !d || !d.items) return;
+    const as = { account: a.account, team: a.team ? a.team.label : null }, todo = d.items.filter(it => !it.err); let n = 0;
+    pasteBusy = '送出中…'; pasteMsg = null; render();
+    try {
+      for (const it of todo) {
+        if (it.type === 'rec') { const r = await api('createRecord', { as, topic: it.topic, content: it.content, stage: it.stage, progress: it.progress, next: it.next, refs: it.refs, links: it.links });
+          state.files[r.file.id] = { id: r.file.id, title: r.file.title, modifiedTime: r.file.modified, viewUrl: 'https://drive.google.com/file/d/' + r.file.id + '/view', rec: normalizeRec(r.file.data, { title: r.file.title, modifiedTime: r.file.modified }) }; }
+        else if (it.type === 'ack') putFile(state.cfiles, (await api('createAck', { as, command_id: it.command_id, status: it.status, note: it.note, links: it.links })).file);
+        else putFile(state.mfiles, (await api('postMessage', { as, meeting_id: it.meeting_id, kind: it.kind, content: it.content })).file);
+        n++;
+      }
+      pasteDraft[a.key] = { text: '', items: null }; pasteMsg = { key: a.key, text: `已以「${a.nick}」的身分送出 ${n} 筆。` };
+    } catch (e) { pasteMsg = { key: a.key, bad: true, text: (n ? `前 ${n} 筆已送出；` : '') + apiMsg(e) }; d.items = todo.slice(n); }
+    pasteBusy = ''; lsSet(LS_CACHE, JSON.stringify(state)); render();
+  }
   // ---------- 老師待辦：等老師決定的事＋卡住、拖太久、逾期、資料不完整的事，集中在一個面板 ----------
   const ago = ts => { const d = Math.floor((Date.now() - ts) / 86400e3); return d >= 1 ? `${d} 天前` : rel(ts); };
   function todoLines(m) {   // 大螢幕「老師待辦」頁的內容（最多 7 行）

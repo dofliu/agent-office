@@ -102,6 +102,18 @@ const cx2 = JSON.parse(G.doPost({ postData: { contents: JSON.stringify({ action:
 ok(!cx2.ok && /已經取消/.test(JSON.stringify(cx2)), '同一條指令不能取消兩次');
 const cx3 = JSON.parse(G.doPost({ postData: { contents: JSON.stringify({ action: 'cancelCommand', key: 'adm', command_id: 'C20260101000000zzzz' }) } }).text);
 ok(!cx3.ok, '找不到的指令不能取消');
+// 5d. 代貼（其他 AI）：工作紀錄、指令回報、會議發言，以那個 AI 的身分記下，標 via
+const P = q => JSON.parse(G.doPost({ postData: { contents: JSON.stringify({ key: 'adm', ...q }) } }).text);
+const gpt = { account: 'moredof@gmail.com', team: 'GPT Pro' };
+const r1 = P({ action: 'createRecord', as: gpt, topic: '網站建立', content: '【進度｜進行中】首頁完成', stage: 'accepted', progress: '首頁', next: '內頁', refs: { command_id: cid, meeting_id: 'x' }, links: ['https://a.b/c', 'javascript:x'] });
+ok(r1.ok && r1.file.data.team === 'GPT Pro' && r1.file.data.stage === 'in_progress' && r1.file.data.refs.command_id === cid && r1.file.data.refs.meeting_id === null && r1.file.data.links.length === 1 && r1.file.data.via, '代貼工作紀錄：身分、階段（自報不能 accepted）、編號與連結都有檢查');
+const cmd2 = P({ action: 'createCommand', to: gpt, title: '給 GPT', instruction: 'x' });
+const r2 = P({ action: 'createAck', as: gpt, command_id: cmd2.file.data.command_id, status: 'done', note: '完成', links: ['https://a.b'] });
+ok(r2.ok && r2.file.data.by.team === 'GPT Pro' && r2.file.data.status === 'done', '代貼指令回報');
+ok(!P({ action: 'createAck', as: gpt, command_id: 'C20260101000000zzzz', status: 'done' }).ok, '代貼回報：找不到的指令拒絕');
+const r3 = P({ action: 'postMessage', as: gpt, meeting_id: 'M202612030900abcd', kind: 'opinion', content: '我同意' });
+const r4 = P({ action: 'postMessage', meeting_id: 'M202612030900abcd', kind: 'opinion', content: '老師發言' });
+ok(r3.ok && r3.file.data.from.team === 'GPT Pro' && r3.file.data.via && r4.ok && r4.file.data.from.team === 'HUMAN' && !r4.file.data.via, '代貼會議發言用那個 AI 的身分，老師自己發言不變');
 // 6. 移到垃圾桶：從索引消失
 const victim = full.records.find(r => r.data && r.data.topic === '新紀錄');
 const tr = JSON.parse(G.doPost({ postData: { contents: JSON.stringify({ action: 'trash', key: 'adm', ids: [victim.id] }) } }).text);

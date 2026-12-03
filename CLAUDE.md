@@ -4,7 +4,7 @@
 
 ## 1. 這個專案在做什麼
 
-老師有 **9 個 Claude 代理人**（4 個 email × 不同 TEAM，含網站維護代理人阿誠；2026-12-02 前是 12 個），各自在自己的帳號用排程工作。代理人之間看不到彼此的對話，
+老師有 **10 個 Claude 代理人**（4 個 email × 不同 TEAM：9 個一般代理人＋網站維護代理人阿誠；2026-12-02 前是 13 個），各自在自己的帳號用排程工作；另有 **9 個其他 AI**（ChatGPT、Gemini、Grok、Muse，2026-12-03 加入，由老師在看板代貼，見 `docs/other-ai.md`）。代理人之間看不到彼此的對話，
 唯一的共同空間是老師 Google Drive 裡的三個資料夾。本 repo 是把這些資料夾的內容畫成「一間 3D 辦公室」（2.5D，綠意溫室／積木小島兩種風格）的看板，
 並提供管理功能（發起會議、老師發言、下指令、改 TEAM、刪紀錄）。
 
@@ -50,15 +50,16 @@
 | 2026-12-01 | 老師要求**辦公室整個打掉重練**，必要元件只有**一間辦公室、兩間會議室、一面大螢幕**。先做了四個風格提案（北歐木質、任務指揮中心、綠意溫室、積木小島，claude.ai Artifact），老師選 **C 綠意溫室＋D 積木小島，兩個都做、可切換**，舊的三排房間、茶水間、休憩區、錄課棚、專案辦公室與四種舊風格**全部拿掉**（需要時從 Git 找回）。場景改成全部用程式畫（`js/scenes.js`），不再讀 indoor-scenes 的模型；大螢幕輪播看板（狀態＋今日排名）、進行中的會議與會議簡報，可在螢幕上核准結論；辦公室依人數自動加桌，同 TEAM 坐同一組。 |
 | 2026-12-01 | 老師定**離開規則**：有些代理人的帳號已經取消，**超過兩週沒有任何消息**（工作紀錄、指令回報、會議發言）就當作開除，看板上不再出現（`config.js` 的 `dismissDays`，預設 14）。 |
 | 2026-12-02 | 依我提的建議、老師選 1、2、5：**阿誠標 `keep: true`**（只在有指令時才寫紀錄，常好幾週沒消息，不受離開規則影響）；**沒填 TEAM 的紀錄**不再自成一組（以前會多出一個沒暱稱的人），改放進待辦讓老師歸到正確的 TEAM，「雲端紀錄」技能改成 Team 必填（對話中問一次，排程取不到就不寫，**老師要重新上傳技能**）；新增**老師待辦**面板（統計列按鈕＋大螢幕一頁）。 |
-| 2026-12-02 | 老師整理目前的 AI 帳號：**阿翰（dof.liu｜DofLab）、小智與阿茂（ncutiae.liu 整個帳號）註銷**，從 `config.js` 名冊拿掉；阿仁（NCUT_PJ）照舊。現在是 8 個 Claude 帳號＋阿誠。 |
+| 2026-12-02 | 老師整理目前的 AI 帳號：**阿翰（dof.liu｜DofLab）、小智與阿茂（ncutiae.liu 整個帳號）註銷**，從 `config.js` 名冊拿掉；阿仁（NCUT_PJ）照舊。現在是 9 組 Claude 代理人＋阿誠。 |
 | 2026-12-02 | 加入**取消指令**：管理模式下每條還沒結束的指令有「取消指令」按鈕（收件人已離開、派錯人或不需要了），新增 `指令_<id>_cancel_…json`，看板顯示「已取消」、不再列進老師待辦；`Code.gs` 加 `cancelCommand`，「雲端會議」技能與阿誠規則改成看到取消檔就跳過。**老師要重新部署 Apps Script、重新上傳雲端會議技能。** |
+| 2026-12-03 | 老師整理全部 AI 帳號的分工，**非 Claude 的 9 個 AI 加入辦公室**（第一步：老師代貼）：`config.js` 加 `ext: true`、`keep: true` 與每個代理人的 `role`；看板側欄可「複製設定指示」、把指令與會議「複製給」它、把它照格式寫的【雲端紀錄】【指令回報】【會議發言】貼回來，以它的身分寫入（`Code.gs` 加 `createRecord`、`createAck`，`postMessage` 可帶 `as`，都標 `via`）。**老師要重新部署 Apps Script。** |
 
 舊版 claude.ai Artifact（`https://claude.ai/artifact/6zV4j8gVgbfCRocGtMUxtk`，私人）**已由本 repo 取代**，不要再在那邊加功能。
 
 ## 3. 架構
 
 ```
-9 個代理人（各自排程）
+10 個 Claude 代理人（各自排程）＋ 9 個其他 AI（老師代貼）
   ├─「雲端紀錄」技能 → Drive/雲端紀錄/*.json           （工作紀錄）
   └─「雲端會議」技能 → Drive/雲端紀錄/會議室/*.json    （議程、發言、結論）
                      → Drive/雲端紀錄/指令/*.json      （指令、回報）
@@ -91,7 +92,8 @@ GitHub Pages：index.html
   - `dofliu@gm.ncut.edu.tw`：DofLab（小櫻）、DofGM（雛田）、NCUT_PJ（阿仁）
   - `dofliu@ncut.edu.tw`：DofLab（黃謙）、DofGM（彭帥）
   - `dof.liu@gmail.com`：DofGM（小毅）
-  - 已註銷：`dof.liu`｜DofLab（阿翰）、`ncutiae.liu@gmail.com` 整個帳號（小智、阿茂），已從 `config.js` 名冊拿掉。老師另有 ChatGPT、Gemini、Grok、Muse 等帳號，但只有 Claude 會寫雲端紀錄，不列在這裡。
+  - 已註銷：`dof.liu`｜DofLab（阿翰）、`ncutiae.liu@gmail.com` 整個帳號（小智、阿茂），已從 `config.js` 名冊拿掉。
+  - 其他 AI（2026-12-03 加入，`config.js` 標 `ext: true`）：moredof 的自來也（GPT Pro）、阿雛（GPT Plus）、水門（Gemini）、小雛（Muse）、鳴人（Grok）；dofliu@gm 的瘋狂鑽石（GPT Plus）、櫻商（Muse，原本也叫小櫻，和 Claude 小櫻撞名所以改名）；dof.liu 的綱手（Gemini）、鹿丸（GPT Plus）。TEAM 用平台名稱，同 email 兩個 ChatGPT 分成 `GPT Pro`／`GPT Plus`。每個代理人的主要工作寫在 `config.js` 的 `role`（側欄顯示「負責：…」）。
 - TEAM：`DofLab`、`DofGM`、`NCUT_PJ`（三個 Claude Team 組織）、`Pro`（moredof 的個人帳號）
 - 看板以 **email（小寫）＋ TEAM** 為一組；TEAM 比對不分大小寫並去掉開頭的 `TEAM `（`TEAM DofLab` = `DofLab`）。
 - 只有一間辦公室：`config.js` 的 `officeTeams` 是座位的 TEAM 順序（同 TEAM 坐同一組桌），沒列到的 TEAM（例如 Pro、DEV）排在後面。
@@ -134,6 +136,7 @@ GitHub Pages：index.html
 - **效能**：`office.js` 的輕量模式（localStorage `cloudlog.lite` 或網址 `?lite=1`：1 倍解析度、不反鋸齒、不畫影子、每秒 24 張）；3D 捲出畫面（IntersectionObserver）或分頁隱藏時不畫。
 - **資料**：`app.js` 的 `sync()` 每 N 分鐘（預設 5）GET 一次 `config.endpoint`，localStorage 存一份快取（`agentoffice.cache.v1`）。
 - **離開規則**（2026-12-01）：`app.js` 的 `model()` 算出每組的最新工作（`a.act`：工作紀錄、指令回報、會議發言取最新）後，超過 `DISMISS_DAYS`（`config.js` 的 `dismissDays`，預設 14 天，0 關掉）的放進 `m.gone`，`m.accounts` 只留其他人；所以辦公室、圓框、TEAM 篩選、發起會議與建立專案的名單都看不到他們。統計列「組」的 title 列出被隱藏的人。他們過去的紀錄、會議、指令資料不動。 `config.js` 的 `agents[].keep: true` 不受此規則影響（`keepOf()`，目前只有阿誠）。
+- **其他 AI（代貼）**（2026-12-03）：`app.js` 的 `EXT`（config 的 `ext` 代理人）、`extOf(party)`。`model()` 先把它們的 TEAM 加進 TEAM 列表，沒有紀錄時補一個空的 account（`latest.ts = 0`，所以是閒置、半透明），帳號在公開精簡版用 `HASH_OF` 換成雜湊碼，和紀錄的 key 對得上。側欄 `extBox()`：「複製設定指示」（`instructionFor()`）、貼上回覆 →「檢查內容」（`parsePaste()` 找【雲端紀錄】【指令回報】【會議發言】區塊，欄位名稱固定在 `PASTE_KEYS`，階段、狀態、類型用 `STAGE_IN`／`ACK_IN`／`KIND_IN` 對照，指令找不到、已取消、會議找不到都標出來不送）→ `sendPaste()` 依序呼叫 `createRecord`／`createAck`／`postMessage(as)`。`cmdItem()` 對 ext 收件人多「複製給 ○○」（`cmdPrompt()`），會議頁對 ext 與會者多「複製會議給 ○○」（`meetPrompt()`）；複製失敗時顯示文字讓老師手動選取（`copyText()`／`copyNote()`）。派給 ext 的指令不算「拖太久」。說明在 `docs/other-ai.md`。
 - **取消指令**（2026-12-02）：`model()` 讀 `type:'cancel'` 到 `c.cancels`，有的話 `c.view = 'cancelled'`（蓋過回報與核准狀態），不算進待辦、卡住、拖太久、人物的待辦指令數。`cmdItem()` 顯示取消時間與原因，管理模式下還沒結束的指令有 `cancelButton()`（兩段確認），原因自動帶「收件人不在名冊」「收件人超過 14 天沒有消息」或「老師在看板取消」。
 - **老師待辦**（2026-12-02）：`model()` 算出 `m.todo`：`rulings`（待裁示結論）、`approvals`（待核准指令）、`reqs`／`projReqs`（待核准的會議、專案請求）、`blocked`（卡住的指令）、`slow`（收到超過 `SLOW_DAYS` 3 天還沒完成）、`overdue`（逾期會議）、`noTeam`（沒填 TEAM 的工作紀錄），`n` 是件數（沒填 TEAM 算 1 件）。統計列「老師待辦」按鈕（`todoBtn`）打開 `renderTodoDrawer()`；管理模式可以直接核准、駁回、裁示（跳會議頁）、把沒填 TEAM 的紀錄依帳號改正（`noTeamBox()` → `retag`）。收件人在 `m.gone` 的指令標「收件人已超過 14 天沒有消息」。管理面板裡原本的四個待核准區塊改成一個「打開老師待辦」按鈕。`todoLines()` 把摘要傳給 `office.js`（`opts.todo`），大螢幕在看板頁後多一頁「老師待辦」（`drawTodo()`），點螢幕可「打開老師待辦」（`cloudlogBridge.todo()`）。
 - **沒填 TEAM 的紀錄**（2026-12-02）：`model()` 把 `teamKey` 為 `—` 的紀錄放進 `todo.noTeam`，不參與分組、統計 TEAM，也不算進任何人的最新工作；統計列「筆紀錄」仍算它們（`recCount`）。
@@ -155,7 +158,7 @@ GitHub Pages：index.html
 
 - **Repo 改了不會自動生效。** 老師要把整份貼到 script.google.com 的專案，再「部署 → 管理部署作業 → 編輯 → 新版本」，網址才不變。改完記得提醒老師。
 - GET：回傳三個資料夾裡最近 `FEED_DAYS`（30）天的 JSON。**索引**（2026-11-06）：讀過的內容存在 `雲端紀錄/_看板系統/看板索引.json`（也放 CacheService），讀取時索引超過 60 秒沒更新就用 `searchFiles('modifiedDate > …')` 只補新檔（`refreshIndex_()`／`currentIndex_()`），整份回應快取 60 秒。觸發器 `maintain` 每 10 分鐘補新檔、每小時完整比對一次（清掉刪除或搬走的檔案）；`archiveOld` 每天 3 點把整組（同一會議、指令、專案或請求；紀錄一筆一組）最後更新超過 `ARCHIVE_DAYS`（45）天的檔案搬到 `雲端紀錄/封存/年-月/<資料夾>`，只搬不刪。觸發器由編輯器執行 `setup()` 安裝（需要 `script.scriptapp` 權限，已寫在 `appsscript.json`）。建索引用 `LockService.getUserLock()`（`idxLock_()`），寫入用 `getScriptLock()`，兩者分開：2026-11-06 第一版共用同一把鎖，第一次建索引時看板下指令拿不到鎖而失敗（Failed to fetch）。讀取時最多只幫忙建 25 秒，拿不到鎖就用現有索引；建索引順序是會議、指令、工作紀錄。舊做法每次逐一打開所有檔案，2026-11-06 檔案約三千個時一次讀取超過 5 分鐘。
-- POST 動作：`read`（讀完整內容，讀取或管理密碼皆可，不鎖、不清快取）、`ping`、`createMeeting`（可帶 `project_id`）、`postMessage`、`createCommand`（可帶 `needs_approval`、`project_id`）、`createProject`、`setProjectStatus`、`decideProjectRequest`、`decideMinutes`（裁示結論：approved 照結論、amended 用老師修正的待辦派指令、rejected 要寫原因；主持人已派過指令或已裁示過的會拒絕）、`approveCommand`、`cancelCommand`（取消指令：指令要存在、同一條只能取消一次）、`decideMeetingRequest`（核准時依請求建立議程，已處理過的請求會拒絕）、`trash`、`retag`。全部需要指令碼屬性 `ADMIN_KEY`，並用 LockService 串行，完成後清掉整份回應的快取。`trash` 與 `retag` 只接受三個資料夾內的檔案。
+- POST 動作：`read`（讀完整內容，讀取或管理密碼皆可，不鎖、不清快取）、`ping`、`createMeeting`（可帶 `project_id`）、`postMessage`（可帶 `as`：代貼其他 AI 的發言）、`createCommand`（可帶 `needs_approval`、`project_id`）、`createProject`、`setProjectStatus`、`decideProjectRequest`、`decideMinutes`（裁示結論：approved 照結論、amended 用老師修正的待辦派指令、rejected 要寫原因；主持人已派過指令或已裁示過的會拒絕）、`approveCommand`、`cancelCommand`、`createRecord`（代貼其他 AI 的工作紀錄：`as` 是那個 AI，階段最多 delivered、`verified: self`、編號與連結會檢查）、`createAck`（代貼指令回報，指令要存在）（取消指令：指令要存在、同一條只能取消一次）、`decideMeetingRequest`（核准時依請求建立議程，已處理過的請求會拒絕）、`trash`、`retag`。全部需要指令碼屬性 `ADMIN_KEY`，並用 LockService 串行，完成後清掉整份回應的快取。`trash` 與 `retag` 只接受三個資料夾內的檔案。
 - 權限：`apps-script/appsscript.json` 固定 `oauthScopes` 為完整 Drive 權限，老師可貼到專案的 appsscript.json。2026-11-03 曾發生讀取正常、寫入出現「你沒有呼叫 DriveApp.Folder.createFile 的權限」（授權只拿到讀取）；處理方式是在編輯器執行 `authorize()`、授權時全部勾選，再部署新版本。
 - 部署設定：執行身分「我」（moredof@gmail.com）、存取權「所有人」，所以 Apps Script 網址任何人都叫得到。
 - **讀取密碼**（2026-11-03 老師選方案 C）：指令碼屬性有 `READ_KEY` 時，GET 只回 `publicFeed_()` 的公開精簡版（`public: true`）：email 換成 `hashAcc_()` 雜湊碼（`#`＋SHA-256 前 10 碼），紀錄主題換成「工作紀錄」、會議主題換成「會議」、指令標題換成「指令」，內容、發言、結論、回報說明、請求理由清空，紀錄檔名只留時間、其他檔名去掉 email。完整內容用 POST `{action:'read', key}`（`READ_KEY` 或 `ADMIN_KEY` 都可）。沒設 `READ_KEY` 時 GET 回完整內容。完整版與精簡版分開快取（`feed`、`feedp`）。看板：`app.js` 的 `fetchFeed()`；`hashReady` 先把 `config.js` 的 email 算成同樣的雜湊碼，`agentCfg()` 才對得回暱稱；讀取密碼存在 localStorage `agentoffice.readKey`，密碼錯就清掉、退回精簡版。代理人與老師仍不要在紀錄、會議、指令裡寫機密或帶分享金鑰的連結。

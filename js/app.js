@@ -315,7 +315,7 @@
     stage.hidden = view !== 'bubbles'; officeBox.hidden = view !== 'office';
     for (const b of document.querySelectorAll('.views button')) b.setAttribute('aria-selected', String(b.dataset.view === view));
     if (view === 'bubbles') layoutStage(shown.length); else layoutOffice();
-    try { if (window.cloudlogOffice) window.cloudlogOffice.update(shown, { todo: todoLines(m), fresh: freshSet, active: view === 'office', meetings: m.meetings,
+    try { if (window.cloudlogOffice) window.cloudlogOffice.update(shown, { todo: todoLines(m), fresh: freshSet, active: view === 'office', meetings: m.meetings, handoffs: handoffsOf(m, shown),
       projects: m.projects.filter(x => x.status === 'active').map(x => ({ id: x.id, title: x.title, goal: x.p.goal || '', lead: partyName(x.p.lead), members: (x.p.members || []).map(partyName), done: x.done, total: x.cmds.length, openMeetings: x.meetings.filter(q => q.open).length })) }); } catch (e) { console.error(e); }
 
     if (!shown.length) {
@@ -1024,6 +1024,26 @@ ${SAY_FMT}
   }
   // ---------- 老師待辦：等老師決定的事＋卡住、拖太久、逾期、資料不完整的事，集中在一個面板 ----------
   const ago = ts => { const d = Math.floor((Date.now() - ts) / 86400e3); return d >= 1 ? `${d} 天前` : rel(ts); };
+  // 交辦（2026-12-05）：代理人派給另一個代理人的指令，3D 辦公室播一次「派的人拿文件夾走過去」（格子公寓坐電梯）。
+  // 派的人：指令 from 是代理人；「會議 M… 主持人 email」是那位主持人；「會議 M…（老師核准）」算那場會議的主持人送的。老師直接下的指令不播。
+  const HAND_HOURS = 24;
+  function senderOf(c, m) {
+    const f = c.cmd.from;
+    if (f && typeof f === 'object') return f.team === 'HUMAN' || f.account === 'teacher' ? null : f;
+    const s = String(f || ''), mid = (/(M\d{12}[0-9a-z]{4})/i.exec(s) || [])[1] || c.cmd.source_meeting || '';
+    const q = mid && m.meetings.find(x => x.id === mid), host = q && q.agenda && q.agenda.host, by = /主持人\s*([^\s（）()]+@[^\s（）()]+)/.exec(s);
+    if (by) return { account: by[1], team: host && String(host.account || '').toLowerCase() === by[1].toLowerCase() ? host.team : '*' };
+    return /老師核准/.test(s) && host ? host : null;
+  }
+  function handoffsOf(m, shown) {
+    const out = [], since = Date.now() - HAND_HOURS * 3600e3;
+    for (const c of m.commands) {
+      if (!(c.cmd.ts > since) || c.view === 'cancelled') continue;
+      const sp = senderOf(c, m), from = sp && shown.find(a => isMe(sp, a)), to = from && shown.find(a => isMe(c.cmd.to, a));
+      if (to && from.key !== to.key) out.push({ id: c.id, from: from.key, to: to.key, title: c.cmd.title || '指令', ts: c.cmd.ts });
+    }
+    return out;
+  }
   function todoLines(m) {   // 大螢幕「老師待辦」頁的內容（最多 7 行）
     const t = m.todo, out = [];
     for (const q of t.rulings) out.push(['待裁示', q.title]);

@@ -15,10 +15,10 @@ window.AGENT_OFFICE_CONFIG = {
   // agents 裡標 keep: true 的人不受這個規則影響（例如只在有指令時才工作的阿誠）。
   dismissDays: 14,
 
-  // 辦公室風格：預設用哪一個（'greenhouse' 綠意溫室、'island' 積木小島；每個欄位見 js/themes.js，畫法在 js/scenes.js）。
+  // 辦公室風格：預設用哪一個（'cells' 格子公寓、'theater' 劇場式；每個欄位見 js/themes.js，畫法在 js/scenes.js）。
   // 使用者在辦公室下方按「風格」可以自己切換，瀏覽器會記住。只改外觀，會議、指令等功能不變。
-  // 想微調配色，可以在這裡加 themes: { island: { palette: { wall: '#c9e7f6' } } }。
-  theme: 'greenhouse',
+  // 想微調配色，可以在這裡加 themes: { cells: { palette: { wall: '#eef4f7' } } }。
+  theme: 'cells',
 
   // 代理人暱稱與 3D 外觀：介面平常顯示暱稱，點進去仍看得到 email 與 TEAM。
   // 以 email（不分大小寫）＋ TEAM 對應；沒列到的組合顯示 email 的 @ 前段。

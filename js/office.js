@@ -1,5 +1,6 @@
-// Office view (2026-12 重新設計): one office, two meeting rooms and one big screen, drawn by js/scenes.js
-// in two styles (綠意溫室 greenhouse, 積木小島 island). Agents are Q-style people who act out their latest record.
+// Office view (2026-12-05 第三版): one office, two meeting rooms and one big screen, drawn by js/scenes.js
+// in two layouts (劇場式 theater; 格子公寓 cells, several floors joined by a glass elevator).
+// Agents are Q-style people who act out their latest record; work one agent hands to another is carried over (by elevator in cells).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SCENES } from './scenes.js';
@@ -91,6 +92,7 @@ scene.add(sun, sun.target);
 function applyTheme() {
   U = T.ui; const l = T.light; hemi.color.set(l.sky); hemi.groundColor.set(l.floor); hemi.intensity = l.ambient; sun.color.set(l.sun); sun.intensity = l.sunPower;
   scene.background = new THREE.Color(T.bg); box.style.background = T.bg;
+  controls.maxPolarAngle = Math.PI / 2 - (T.view.elMin != null ? T.view.elMin : .3);   // 格子公寓可以壓得很低（從正面看）
 }
 function setTheme(name) {
   if (!THEME_NAMES.includes(name)) name = THEME_NAMES[0];
@@ -105,19 +107,23 @@ let lastMeetings = [], lastProjects = [], lastTodo = null;   // lastTodo：app.j
 let meetAssign = new Map();   // meeting_id -> meeting room
 let floor = null;             // current built scene
 let layoutSig = '', lastPortrait = null;
-const nav = { walk: new Set(), free: (x, z) => nav.walk.has(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) };
+// 可走的格子：每層樓一組（key = 那層地板的高度，以公分計）；單層的場景只有 0 這一層
+const lvKey = fy => Math.round((fy || 0) * 100);
+const nav = { levels: new Map(), set: fy => { const k = lvKey(fy); if (!nav.levels.has(k)) nav.levels.set(k, new Set()); return nav.levels.get(k); },
+  free: (x, z, fy) => nav.set(fy).has(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) };
 
 function resize() {
   const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return;
   renderer.setSize(w, h, false); aspect = w / h;
   camera.left = -VIEW_H * aspect / 2; camera.right = VIEW_H * aspect / 2; camera.top = VIEW_H / 2; camera.bottom = -VIEW_H / 2; camera.updateProjectionMatrix();
+  if (floor && SCENES[T.scene].portrait && (aspect < 1) !== floor.portrait) { layoutSig = ''; relabelAll(); return; }   // 格子公寓：直式、橫式的樓不一樣
   if (floor && (!userMoved || (aspect < 1) !== lastPortrait)) fit();
 }
 new ResizeObserver(resize).observe(box);
 const pxWorld = () => VIEW_H / camera.zoom / Math.max(1, box.clientHeight);   // 一個螢幕像素是幾公尺（名牌、泡泡固定大小用）
 
 // 一塊範圍（three 座標 x0,z0,x1,z1）在某個方向看過去，要放在畫面正中央時的目標點與 zoom
-function frameBox(area, az, el, pad = 1, hs = [0, 1.6], inset = [0, 0]) {   // area = [x0,z0,x1,z1] 或外框點 [[x,z]…]；hs = 要放進畫面的高度範圍；inset = 上下被浮動列蓋住的像素
+function frameBox(area, az, el, pad = 1, hs = [0, 1.6], inset = [0, 0], py = .3) {   // py = 鏡頭轉軸移到的高度（null = 不移，高樓用）   // area = [x0,z0,x1,z1] 或外框點 [[x,z]…]；hs = 要放進畫面的高度範圍；inset = 上下被浮動列蓋住的像素
   const dir = viewDir(az, el), right = new THREE.Vector3(Math.cos(az), 0, -Math.sin(az)), up = new THREE.Vector3().crossVectors(dir, right);
   const pts = Array.isArray(area[0]) ? area : [[area[0], area[1]], [area[2], area[1]], [area[0], area[3]], [area[2], area[3]]];
   const c = new THREE.Vector3(pts.reduce((s, p) => s + p[0], 0) / pts.length, 0, pts.reduce((s, p) => s + p[1], 0) / pts.length); let a = [1e9, -1e9, 1e9, -1e9];
@@ -126,7 +132,7 @@ function frameBox(area, az, el, pad = 1, hs = [0, 1.6], inset = [0, 0]) {   // a
     a = [Math.min(a[0], px), Math.max(a[1], px), Math.min(a[2], py), Math.max(a[3], py)];
   }
   const t = c.addScaledVector(right, (a[0] + a[1]) / 2).addScaledVector(up, (a[2] + a[3]) / 2);
-  t.addScaledVector(dir, -(t.y - .3) / dir.y);   // 沿視線移回地面附近（正交鏡頭的畫面不變）
+  if (py != null) t.addScaledVector(dir, -(t.y - py) / dir.y);   // 沿視線移回地面附近（正交鏡頭的畫面不變）
   const h = Math.max(1, box.clientHeight), free = Math.max(.35, 1 - (inset[0] + inset[1]) / h);
   const zoom = Math.min(VIEW_H * aspect / ((a[1] - a[0]) * pad), VIEW_H * free / ((a[3] - a[2]) * pad));
   t.addScaledVector(up, (inset[1] - inset[0]) / 2 / h * VIEW_H / zoom);   // 空出上面的資訊列與下面的圖例
@@ -134,10 +140,10 @@ function frameBox(area, az, el, pad = 1, hs = [0, 1.6], inset = [0, 0]) {   // a
 }
 const overlays = () => { const b = box.getBoundingClientRect(), i = info.getBoundingClientRect(), l = legend.getBoundingClientRect();
   return [i.height ? Math.max(0, i.bottom - b.top) + 4 : 0, l.height ? Math.max(0, b.bottom - l.top) + 4 : 0]; };
-const viewOf = () => ({ az: viewAz != null ? viewAz : (aspect < 1 ? 0 : T.view.az), el: aspect < 1 ? Math.max(T.view.el, .9) : T.view.el });
+const viewOf = () => { const v = T.view; return { az: viewAz != null ? viewAz : (aspect < 1 ? 0 : v.az), el: aspect < 1 ? (v.elP != null ? v.elP : Math.max(v.el, .9)) : v.el }; };
 function fit(animate = false) {   // the whole scene in view; animate = fly there (重設視角, 回到全景)
   lastPortrait = aspect < 1;
-  const v = viewOf(), f = frameBox(floor.env.outline || floor.bounds, v.az, v.el, 1.02, T.view.hs || [0, 2], overlays());
+  const v = viewOf(), f = frameBox(floor.env.outline || floor.bounds, v.az, v.el, 1.02, floor.env.hs || T.view.hs || [0, 2], overlays(), floor.env.tall ? null : .3);
   controls.minZoom = f.zoom * .6;
   if (animate) flyTo(f.t, f.az, f.el, f.zoom);
   else { fly = null; setCam(f.t, f.az, f.el, f.zoom); }
@@ -154,29 +160,30 @@ function rotateView(step) {   // 每次轉 45°，繞著目前畫面中心
 }
 
 // ---------- nav (cells in three x/z) ----------
-function navCells(x0, z0, x1, z1, on, test) {
+function navCells(x0, z0, x1, z1, on, test, fy = 0) {
+  const S = nav.set(fy);
   for (let i = Math.floor(x0 / CELL); i < Math.ceil(x1 / CELL); i++) for (let j = Math.floor(z0 / CELL); j < Math.ceil(z1 / CELL); j++) {
     const cx = (i + .5) * CELL, cz = (j + .5) * CELL; if (cx < x0 || cx > x1 || cz < z0 || cz > z1) continue;
-    if (test && !test(cx, cz)) continue; const k = i + ',' + j; on ? nav.walk.add(k) : nav.walk.delete(k);
+    if (test && !test(cx, cz)) continue; const k = i + ',' + j; on ? S.add(k) : S.delete(k);
   }
 }
-function snap(x, z) { if (nav.free(x, z)) return [x, z]; let b = [x, z], bd = 1e9;
-  for (const k of nav.walk) { const [i, j] = k.split(',').map(Number), cx = (i + .5) * CELL, cz = (j + .5) * CELL, d = (cx - x) ** 2 + (cz - z) ** 2; if (d < bd) { bd = d; b = [cx, cz]; } } return b; }
-function astar(sx, sz, gx, gz) {
-  const c = CELL, ci = v => Math.floor(v / c), [s0, s1] = snap(sx, sz), [g0, g1] = snap(gx, gz);
+function snap(x, z, fy = 0) { if (nav.free(x, z, fy)) return [x, z]; let b = [x, z], bd = 1e9;
+  for (const k of nav.set(fy)) { const [i, j] = k.split(',').map(Number), cx = (i + .5) * CELL, cz = (j + .5) * CELL, d = (cx - x) ** 2 + (cz - z) ** 2; if (d < bd) { bd = d; b = [cx, cz]; } } return b; }
+function astar(sx, sz, gx, gz, fy = 0) {
+  const c = CELL, ci = v => Math.floor(v / c), [s0, s1] = snap(sx, sz, fy), [g0, g1] = snap(gx, gz, fy), Wk = nav.set(fy);
   const si = ci(s0), sj = ci(s1), gi = ci(g0), gj = ci(g1), k = (i, j) => i + ',' + j, open = new Map(), came = new Map(), G = new Map(), h = (i, j) => Math.hypot(i - gi, j - gj);
   G.set(k(si, sj), 0); open.set(k(si, sj), h(si, sj));
   const N = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
   let guard = 0;
   while (open.size && guard++ < 40000) { let bk = null, bf = 1e9; for (const [kk, f] of open) if (f < bf) { bf = f; bk = kk; }
     open.delete(bk); const [i, j] = bk.split(',').map(Number); if (i === gi && j === gj) break;
-    for (const [di, dj] of N) { const ni = i + di, nj = j + dj, nk = k(ni, nj); if (!nav.walk.has(nk)) continue;
-      if (di && dj && (!nav.walk.has(k(i + di, j)) || !nav.walk.has(k(i, j + dj)))) continue;
+    for (const [di, dj] of N) { const ni = i + di, nj = j + dj, nk = k(ni, nj); if (!Wk.has(nk)) continue;
+      if (di && dj && (!Wk.has(k(i + di, j)) || !Wk.has(k(i, j + dj)))) continue;
       const g = G.get(bk) + Math.hypot(di, dj); if (g < (G.get(nk) ?? 1e9)) { G.set(nk, g); came.set(nk, bk); open.set(nk, g + h(ni, nj)); } } }
   const gk = k(gi, gj); if (!came.has(gk) && gk !== k(si, sj)) return [[sx, sz], [gx, gz]];
   const cells = []; let cu = gk; while (cu) { cells.push(cu); cu = came.get(cu); } cells.reverse();
   const pts = cells.map(q => { const [i, j] = q.split(',').map(Number); return [(i + .5) * c, (j + .5) * c]; }); pts[0] = [s0, s1]; pts[pts.length - 1] = [g0, g1];
-  const los = (a, b) => { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (c * .4)); for (let t = 1; t < n; t++) { if (!nav.free(a[0] + (b[0] - a[0]) * t / n, a[1] + (b[1] - a[1]) * t / n)) return false; } return true; };
+  const los = (a, b) => { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (c * .4)); for (let t = 1; t < n; t++) { if (!nav.free(a[0] + (b[0] - a[0]) * t / n, a[1] + (b[1] - a[1]) * t / n, fy)) return false; } return true; };
   const out = [pts[0]]; let a = 0; while (a < pts.length - 1) { let b = pts.length - 1; while (b > a + 1 && !los(pts[a], pts[b])) b--; out.push(pts[b]); a = b; }
   out.push([gx, gz]);
   return out;
@@ -197,8 +204,8 @@ function cutaway() {
 function addScreen(seat) {
   const cv = document.createElement('canvas'); cv.width = 384; cv.height = 216;
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const yaw = seat.yaw_deg * Math.PI / 180, fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), p = B2T(seat.position).addScaledVector(fwd, .86);
-  const hd = new THREE.Group(); hd.position.set(p.x, 1.04 + (seat.lift > 0 ? seat.lift : 0), p.z); hd.rotation.y = yaw;
+  const yaw = seat.yaw_deg * Math.PI / 180, fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), s0 = B2T(seat.position), p = s0.clone().addScaledVector(fwd, .86);
+  const hd = new THREE.Group(); hd.position.set(p.x, 1.04 + groundAt(s0.x, s0.z, seat.fy) + (seat.lift > 0 ? seat.lift : 0), p.z); hd.rotation.y = yaw;
   hd.add(new THREE.Mesh(new THREE.PlaneGeometry(.56, .315), new THREE.MeshBasicMaterial({ map: tex })));
   const bez = new THREE.MeshStandardMaterial({ color: T.bezel, roughness: .5 });
   const bz = new THREE.Mesh(new THREE.BoxGeometry(.62, .37, .03), bez); bz.position.z = -.018; hd.add(bz);
@@ -429,26 +436,26 @@ const meetKeyOf = g => g.meetMsg ? meetRoomOf(g.meetMsg.meeting_id).id : '';
 function clearFloor() {
   if (!floor) return;
   scene.remove(floor.env.group); floor.env.group.traverse(o => { if (o.geometry) o.geometry.dispose(); });
-  nav.walk.clear(); floor = null;
+  nav.levels.clear(); floor = null;
 }
 // Build the scene for `n` agents (the office grows its desks with the head count).
 function buildFloor(n) {
   clearFloor();
-  const env = SCENES[T.scene]({ count: n, P: T.palette || {} });
+  const env = SCENES[T.scene]({ count: n, P: T.palette || {}, portrait: aspect < 1 });
   scene.add(env.group);
-  const toA = (s, id, type, use) => ({ id, type, use, position: [s.x, -s.z, 0], yaw_deg: (s.rot || 0) * 180 / Math.PI, lift: s.y || 0 });
-  floor = { env, rooms: [], screens: new Map(), bounds: env.bounds, walls: env.walls.map(w => ({ ...w, base: w.obj.scale.y })) };
-  for (const r of env.rooms) floor.rooms.push({ id: r.id, kind: r.kind, label: r.label, cap: r.cap, area: r.area,
+  const toA = (s, id, type, use) => ({ id, type, use, position: [s.x, -s.z, 0], yaw_deg: (s.rot || 0) * 180 / Math.PI, lift: s.y || 0, fy: s.fy || 0, g: s.g, deco: s.deco });
+  floor = { env, rooms: [], screens: new Map(), bounds: env.bounds, walls: env.walls.map(w => ({ ...w, base: w.obj.scale.y })), portrait: aspect < 1 };
+  for (const r of env.rooms) floor.rooms.push({ id: r.id, kind: r.kind, label: r.label, cap: r.cap, area: r.area, ys: r.ys,
     anchors: { seats: r.seats.map((s, i) => toA(s, r.id + ':seat' + i, 'SEAT')), door: toA(r.door, r.id + ':door', 'STAND') } });
   floor.office = floor.rooms.find(r => r.kind === 'office');
   floor.meets = floor.rooms.filter(r => r.kind === 'meet').sort((a, b) => b.cap - a.cap); floor.meeting = floor.meets[0];
   floor.rest = env.rest.map((s, i) => toA(s, 'rest' + i, s.sit ? 'SEAT' : 'STAND', s.use));
   floor.stands = env.stands.map((s, i) => toA(s, 'stand' + i, 'STAND'));
   floor.patrol = env.patrol.map((s, i) => toA(s, 'patrol' + i, 'STAND'));
-  // walkable cells: inside the scene, minus furniture, walls and flower beds
+  // walkable cells: inside the scene, minus furniture and walls; one set per storey
   const [x0, z0, x1, z1] = env.bounds;
-  navCells(x0, z0, x1, z1, true, env.walk);
-  for (const [a, b, c, d] of env.blocks) navCells(a, b, c, d, false);
+  for (const L of env.levels || [{ y: 0, walk: env.walk, blocks: env.blocks }]) { navCells(x0, z0, x1, z1, true, L.walk, L.y); for (const [a, b, c, d] of L.blocks) navCells(a, b, c, d, false, null, L.y); }
+  floor.elev = env.elevator ? { ...env.elevator, y: 0, goal: 0, dir: 0, state: 'idle', t: 0, riders: [], waiting: [] } : null;
   for (const s of floor.office.anchors.seats) addScreen(s);
   // the big screen
   const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 576;
@@ -457,8 +464,8 @@ function buildFloor(n) {
   mesh.position.set(S.x, S.y, S.z); mesh.rotation.y = S.rot || 0; mesh.userData.screen = 'big'; env.group.add(mesh);
   floor.big = { mesh, cv, ctx: cv.getContext('2d'), tex, sig: '', w: S.w, h: S.h, page: null, pageNo: [1, 1] };
   // sun shadow covers the whole scene
-  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, half = Math.max(x1 - x0, z1 - z0) / 2 + 4, sp = T.light.sunPos || [-10, 18, 8];
-  sun.target.position.set(cx, 0, cz); sun.position.set(cx + sp[0], sp[1], cz + sp[2]);
+  const hs = env.hs || T.view.hs || [0, 2], cy = env.tall ? (hs[0] + hs[1]) / 2 : 0, half = Math.max(x1 - x0, z1 - z0, hs[1] - hs[0]) / 2 + 4, sp = T.light.sunPos || [-10, 18, 8];
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2; sun.target.position.set(cx, cy, cz); sun.position.set(cx + sp[0], cy + sp[1], cz + sp[2]);
   Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 80 }); sun.shadow.camera.updateProjectionMatrix();
   cutSig = null; fit();
 }
@@ -523,12 +530,13 @@ function makePerson(color, look = {}) {
   const ring = new THREE.Mesh(new THREE.RingGeometry(.34, .42, 32), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .75, side: THREE.DoubleSide, depthWrite: false }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = .02; ring.userData.noOutline = true; g.add(ring);
   const cup = new THREE.Mesh(new THREE.CylinderGeometry(.045, .04, .1, 10), mat(0xffffff)); cup.position.set(0, -.27, -.03); cup.visible = false; armR.add(cup);
+  const doc = new THREE.Mesh(new THREE.BoxGeometry(.2, .03, .27), mat(0xf2c14e)); doc.position.set(0, -.3, -.1); doc.visible = false; armR.add(doc);   // 交辦的文件夾
   dress({ g, head, torso, mat }, look);
   const om = outlineMat(); om.boxVariant = outlineMat(); om.boxVariant.uniforms.thick.value = 0; mats.push(om, om.boxVariant);
   addOutlines(g, om);
   g.traverse(o => { if (o.isMesh && !o.userData.noOutline && o !== ring) o.castShadow = true; });
   const height = Math.min(1.15, Math.max(.85, Number(look.height) || 1)); g.scale.setScalar(height);
-  return { g, hips, torso, head, armL, armR, legL, legR, eyes, height, ring, cup, mats };
+  return { g, hips, torso, head, armL, armR, legL, legR, eyes, height, ring, cup, doc, mats };
 }
 // Blink about every 4 s (offset per person); called every frame from animate().
 function blink(p, t, ph) { if (!p.eyes) return; const s = (t + ph * 3) % 4.2 < .13 ? .1 : 1; for (const e of p.eyes) e.scale.y = s; }
@@ -641,10 +649,14 @@ function planSeats(groups) {
   const rank = k => { const i = TEAM_ORDER.indexOf(k); return i < 0 ? TEAM_ORDER.length : i; };
   const teams = new Map(); for (const g of [...groups].sort((a, b) => rank(a.teamKey) - rank(b.teamKey) || a.teamKey.localeCompare(b.teamKey) || nickOf(a).localeCompare(nickOf(b)))) {
     if (!teams.has(g.teamKey)) teams.set(g.teamKey, []); teams.get(g.teamKey).push(g); }
-  let idx = 0; const free = seats.length - groups.length;
-  let spare = Math.max(0, free);
+  // 一組桌：場景有標 g（劇場的一排、公寓的一層）就照 g，否則每 gs 個一組；end[i] = i 那一組最後一個座位的下一個
+  const end = seats.map((s, i) => i);
+  for (let i = seats.length - 1; i >= 0; i--) end[i] = seats[i].g == null ? Math.min(seats.length, (Math.floor(i / gs) + 1) * gs) : i + 1 < seats.length && seats[i + 1].g === seats[i].g ? end[i + 1] : i + 1;
+  const first = i => i === 0 || (seats[i].g == null ? i % gs === 0 : seats[i - 1].g !== seats[i].g);
+  let idx = 0, spare = Math.max(0, seats.length - groups.length);
   for (const list of teams.values()) {
-    const left = gs - idx % gs; if (idx % gs && left < Math.min(list.length, gs) && left <= spare) { spare -= left; idx += left; }
+    if (idx < seats.length && !first(idx)) { const left = end[idx] - idx, next = end[idx] < seats.length ? end[end[idx]] - end[idx] : left;
+      if (left < Math.min(list.length, next) && left <= spare) { spare -= left; idx += left; } }   // 這個 TEAM 會被拆開、而且還有空位：從下一組開始坐
     for (const g of list) { if (idx < seats.length) deskOf.set(g.key, seats[idx++]); }
   }
 }
@@ -655,7 +667,7 @@ function deskFor(ag) {
 function jitter(a, key, r = .45) {
   let h = 0; for (const c of key) h = (h * 31 + c.charCodeAt(0)) | 0;
   const ang = (Math.abs(h) % 360) * Math.PI / 180;
-  const [sx, sz] = snap(a.position[0] + Math.cos(ang) * r, -(a.position[1] + Math.sin(ang) * r));
+  const [sx, sz] = snap(a.position[0] + Math.cos(ang) * r, -(a.position[1] + Math.sin(ang) * r), a.fy);
   return { ...a, id: a.id + '~', position: [sx, -sz, 0], shared: true };
 }
 function targetFor(ag) {
@@ -674,14 +686,29 @@ function targetFor(ag) {
     default: return deskFor(ag);   // work, call (在座位上講), record (在座位上錄)
   }
 }
-function placeAt(ag, a) { const p = B2T(a.position); ag.p.g.position.set(p.x, 0, p.z); ag.path = []; arrive(ag, a); }
-function goTo(ag, a) { ag.target = a; ag.seated = false; const p = B2T(a.position), cur = ag.p.g.position; ag.path = astar(cur.x, cur.z, p.x, p.z).slice(1); ag.walking = true; }
+const groundAt = (x, z, fy) => floor && floor.env.heightAt ? floor.env.heightAt(x, z) : fy || 0;   // 劇場的階梯、公寓的樓層
+const hashOf = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
+// Route: A* on one storey; to change storeys walk to the elevator door (everyone waits at a slightly different spot) and ride.
+// The rest of the way is found when the elevator stops at the new storey (stopAt).
+function route(sx, sz, sfy, gx, gz, gfy, key) {
+  const E = floor.elev;
+  if (!E || Math.abs((sfy || 0) - (gfy || 0)) < .01) return astar(sx, sz, gx, gz, sfy).slice(1);
+  const h = hashOf(key), dx = E.door.x - (h % 3) * .42, dz = E.door.z + ((h >> 3) % 3 - 1) * .26;
+  return [...astar(sx, sz, dx, dz, sfy).slice(1), { elev: sfy || 0, to: gfy || 0 }];
+}
+function placeAt(ag, a) { const p = B2T(a.position); ag.fy = a.fy || 0; ag.gy = groundAt(p.x, p.z, ag.fy); ag.p.g.position.set(p.x, ag.gy, p.z); ag.path = []; arrive(ag, a); }
+function goTo(ag, a) {
+  ag.target = a; ag.seated = false; ag.walking = true;
+  if (ag.ride) { if (ag.ride.phase !== 'wait') return;   // 已經在電梯裡：到了那一層再找路
+    floor.elev.waiting = floor.elev.waiting.filter(x => x !== ag); ag.ride = null; }
+  const p = B2T(a.position), cur = ag.p.g.position; ag.path = route(cur.x, cur.z, ag.fy, p.x, p.z, a.fy || 0, ag.key);
+}
 function arrive(ag, a) {
   ag.walking = false; ag.target = a;
   ag.p.g.rotation.y = (a.yaw_deg || 0) * Math.PI / 180;
   ag.seated = a.type === 'SEAT' && !a.shared;
   const p = B2T(a.position); ag.p.g.position.x = p.x; ag.p.g.position.z = p.z;
-  if (ag.ov) { const s = ag.ov.steps[ag.ov.i]; ag.wait = s.hold; if (s.say) say(ag, s.say, Math.min(s.hold, 4)); return; }
+  if (ag.ov) { const s = ag.ov.steps[ag.ov.i]; ag.wait = s.hold; if (s.say) say(ag, s.say, Math.min(s.hold, 4)); if (s.onArrive) s.onArrive(ag); return; }
   ag.wait = ag.mode === 'patrol' ? 2.5 + Math.random() * 2 : ag.mode === 'rest' ? (ag.restPhase === 'out' ? 25 + Math.random() * 25 : 40 + Math.random() * 110) : Infinity;
 }
 
@@ -711,18 +738,18 @@ function planFor(ag, kind) {
 function command(key, kind) {
   const ag = agents.get(key); if (!ag || !floor) return;
   const steps = planFor(ag, kind); if (!steps.length) return;
-  ag.ov = { kind, steps, i: 0, label: ACT_NAME[kind] || kind };
+  ag.ov = { kind, steps, i: 0, label: ACT_NAME[kind] || kind }; ag.carry = false;
   setFaded(ag.p, false); runStep(ag);
 }
 function runStep(ag) {
-  const s = ag.ov.steps[ag.ov.i];
-  if (s.to) goTo(ag, s.to);
+  const s = ag.ov.steps[ag.ov.i], to = s.toFn ? s.toFn() : s.to;
+  if (to) goTo(ag, to);
   else { ag.walking = false; ag.path = []; ag.wait = s.hold; if (s.say) say(ag, s.say, s.hold); }
 }
 function nextStep(ag) { if (++ag.ov.i < ag.ov.steps.length) runStep(ag); else endOverride(ag); }
 function endOverride(ag) {
   if (!ag.ov) return;
-  ag.ov = null; ag.restPhase = null; release(ag.key); setFaded(ag.p, ag.mode === 'idle'); goTo(ag, targetFor(ag));
+  ag.ov = null; ag.carry = false; ag.restPhase = null; release(ag.key); setFaded(ag.p, ag.mode === 'idle'); goTo(ag, targetFor(ag));
 }
 
 function upsert(g, i) {
@@ -731,10 +758,10 @@ function upsert(g, i) {
   if (!ag) {
     const p = makePerson(new THREE.Color(color), g.look || {}); p.g.userData.key = g.key;
     const label = makeLabel(), bubble = makeBubble();
-    ag = { key: g.key, group: g, p, label, bubble, mode, step: i, path: [], walking: false, wait: Infinity, phase: Math.random() * 6, seated: false, ov: null };
+    ag = { key: g.key, group: g, p, label, bubble, mode, step: i, path: [], walking: false, wait: Infinity, phase: Math.random() * 6, seated: false, ov: null, fy: 0, gy: 0, ride: null, carry: false, docUntil: 0 };
     scene.add(p.g); scene.add(label.spr); scene.add(bubble.spr); agents.set(g.key, ag);
     if (firstPlacement) placeAt(ag, targetFor(ag));
-    else { const d = B2T(floor.office.anchors.door.position); p.g.position.set(d.x, 0, d.z); goTo(ag, targetFor(ag)); }
+    else { const da = floor.office.anchors.door, d = B2T(da.position); ag.fy = da.fy || 0; ag.gy = groundAt(d.x, d.z, ag.fy); p.g.position.set(d.x, ag.gy, d.z); goTo(ag, targetFor(ag)); }
   } else { ag.group = g;
     if (ag.mode !== mode || (mode === 'meet' && meetKeyOf(g) !== ag.meetKey)) { ag.mode = mode; if (!ag.ov) goTo(ag, targetFor(ag)); } }   // a viewer action finishes first
   ag.meetKey = meetKeyOf(g);
@@ -750,8 +777,8 @@ function upsert(g, i) {
 function relabelAll() { if (floor || lastGroups.length) update(lastGroups, lastOpts); }
 
 function update(groups, opts = {}) {
-  lastGroups = groups; lastOpts = { fresh: opts.fresh || new Set(), active: opts.active !== false }; lastMeetings = opts.meetings || lastMeetings; lastProjects = opts.projects || lastProjects; lastTodo = opts.todo || lastTodo;
-  const sig = JSON.stringify([groups.length, themeName]);
+  lastGroups = groups; lastOpts = { fresh: opts.fresh || new Set(), active: opts.active !== false, handoffs: opts.handoffs || lastOpts.handoffs }; lastMeetings = opts.meetings || lastMeetings; lastProjects = opts.projects || lastProjects; lastTodo = opts.todo || lastTodo;
+  const sig = JSON.stringify([groups.length, themeName, SCENES[T.scene].portrait ? aspect < 1 : 0]);
   if (sig !== layoutSig || !floor) {
     layoutSig = sig;
     for (const ag of agents.values()) { scene.remove(ag.p.g); scene.remove(ag.label.spr); scene.remove(ag.bubble.spr); }
@@ -769,7 +796,22 @@ function update(groups, opts = {}) {
   groups.forEach((g, i) => upsert(g, i));
   for (const scr of floor.screens.values()) if (!scr.agent && scr.sig !== 'off') drawOff(scr);
   if (groups.length) firstPlacement = false;
+  decorate(); queueHandoffs(lastOpts.handoffs);
   if (floor.big) floor.big.sig = ''; drawBig(); renderLegend();
+}
+// Seat decorations follow who sits there: chair / back panel in the TEAM colour, an「空位」sign on empty cells, the lamp on while working.
+const mixHex = (a, b, k) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), k).getHexString();
+const LIT = new Set(['work', 'call', 'record']);
+function decorate() {
+  if (!floor) return;
+  const who = new Map(); for (const [k, a] of deskOf) { const ag = agents.get(k); if (ag) who.set(a.id, ag); }
+  for (const s of floor.office.anchors.seats) {
+    const d = s.deco; if (!d) continue; const ag = who.get(s.id), col = ag && colorOf(ag.group), on = !!ag && LIT.has(ag.mode);
+    for (const [m, k, base] of d.tint || []) m.color.set(col ? mixHex(col, '#ffffff', k) : base);
+    if (d.empty) d.empty.visible = !ag;
+    if (d.lamp) { d.lamp.emissive.set(on ? (T.palette.lampOn || '#ffe39a') : '#000000'); d.lamp.emissiveIntensity = on ? 1 : 0; }
+    if (d.glow) d.glow.visible = on;
+  }
 }
 function renderLegend() {
   const counts = {}; for (const ag of agents.values()) counts[ag.mode] = (counts[ag.mode] || 0) + 1;
@@ -793,7 +835,7 @@ function renderLegend() {
   if (THEME_NAMES.length > 1) { const tb = document.createElement('button'); tb.type = 'button'; tb.textContent = '風格：' + (T.label || themeName);
     tb.title = '切換辦公室風格（只改外觀，會議、指令等功能不變）'; tb.onclick = () => setTheme(THEME_NAMES[(THEME_NAMES.indexOf(themeName) + 1) % THEME_NAMES.length]); legend.append(tb); }
   if (floor) { const seats = floor.office.anchors.seats.length, caps = floor.meets.map(r => r.cap).join('／');
-    info.textContent = box.clientWidth < 560 ? `${T.label} · ${agents.size} 位代理人` : `${T.label}：辦公室（${seats} 席） ＋ 2 間會議室（${caps} 人） ＋ 大螢幕 · ${agents.size} 位代理人`; }
+    info.textContent = box.clientWidth < 560 ? `${T.label} · ${agents.size} 位代理人` : `${T.label}：辦公室（${seats} 席） ＋ 2 間會議室（${caps} 人） ＋ 大螢幕${floor.elev ? ' ＋ 電梯' : ''} · ${agents.size} 位代理人`; }
 }
 
 // ---------- animation ----------
@@ -801,20 +843,26 @@ const clock = new THREE.Clock();
 function animate(ag, dt, t) {
   const p = ag.p, ph = ag.phase;
   blink(p, t, ph);
+  p.doc.visible = ag.carry || ag.docUntil > t;
+  if (ag.walking && ag.path.length && !Array.isArray(ag.path[0])) {   // 走到電梯口了：按電梯、排隊
+    const it = ag.path.shift(); ag.ride = { from: it.elev, to: it.to, phase: 'wait' }; floor.elev.waiting.push(ag);
+  }
+  if (ag.ride) { rideAnim(ag, dt, t); return; }
   if (ag.walking) {
     if (!ag.path.length) { arrive(ag, ag.target); }
     else {
-      const [tx, tz] = ag.path[0], pos = p.g.position, dx = tx - pos.x, dz = tz - pos.z, d = Math.hypot(dx, dz), sp = 1.3 * dt;
+      const [tx, tz] = ag.path[0], pos = p.g.position, dx = tx - pos.x, dz = tz - pos.z, d = Math.hypot(dx, dz), sp = (ag.ov && ag.ov.kind === 'handoff' ? 1.9 : 1.3) * dt;   // 送交辦走快一點
       if (d <= sp) { pos.x = tx; pos.z = tz; ag.path.shift(); } else { pos.x += dx / d * sp; pos.z += dz / d * sp; }
       if (d > 1e-3) p.g.rotation.y = Math.atan2(-dx, -dz);
-      const sw = Math.sin(t * 9 + ph);
-      p.g.position.y = Math.abs(sw) * .035; p.hips.rotation.x = 0;
-      p.armL.rotation.set(sw * .55, 0, 0); p.armR.rotation.set(-sw * .55, 0, 0); p.head.rotation.set(0, 0, 0); p.torso.scale.y = 1; p.cup.visible = false;
+      const sw = Math.sin(t * 9 + ph), gy = groundAt(pos.x, pos.z, ag.fy); ag.gy += (gy - ag.gy) * Math.min(1, dt * 12);
+      p.g.position.y = ag.gy + Math.abs(sw) * .035; p.hips.rotation.x = 0;
+      p.armL.rotation.set(sw * .55, 0, 0); p.armR.rotation.set(ag.carry ? 1.0 : -sw * .55, 0, 0); p.head.rotation.set(0, 0, 0); p.torso.scale.y = 1; p.cup.visible = false;
       poseLegs(p, sw * .5, false);
       return;
     }
   }
-  p.g.position.y = ag.seated ? .47 - HIP_Y * (p.height || 1) + (ag.target && ag.target.lift || 0) : 0;   // 短腿的 Q 版人物坐下時把身體抬到座位高度（椅子、階梯、草地）
+  ag.gy = groundAt(p.g.position.x, p.g.position.z, ag.fy);
+  p.g.position.y = ag.gy + (ag.seated ? .47 - HIP_Y * (p.height || 1) + (ag.target && ag.target.lift || 0) : 0);   // 短腿的 Q 版人物坐下時把身體抬到座位高度
   p.hips.rotation.x = ag.seated ? Math.PI / 2 : 0; poseLegs(p, 0, ag.seated);
   p.head.rotation.set(0, 0, 0); p.armL.rotation.set(0, 0, 0); p.armR.rotation.set(0, 0, 0); p.torso.scale.y = 1;
   const m = ag.ov ? ag.ov.steps[ag.ov.i].anim : ag.mode === 'rest' ? (ag.restPhase === 'out' ? (ag.seated ? 'relax' : 'patrol') : 'sip') : ag.mode;
@@ -833,9 +881,94 @@ function animate(ag, dt, t) {
       p.armR.rotation.x = 1.0 + Math.sin(t * 2.3 + ph) * .35; p.armL.rotation.x = ag.seated ? .9 : .5 + Math.sin(t * 1.7 + ph + 1) * .3; break;
     case 'present': p.armR.rotation.x = 2.3 + Math.sin(t * 2 + ph) * .25; p.armR.rotation.z = .25; p.armL.rotation.x = .3 + Math.sin(t * 1.4 + ph) * .2; break;
     case 'patrol': p.head.rotation.y = Math.sin(t * 1.6 + ph) * .7; p.armL.rotation.z = -.15; p.armR.rotation.x = .5; break;
+    case 'hand': p.armR.rotation.x = 1.45; p.armL.rotation.x = .25; p.head.rotation.x = .1; break;   // 把文件夾遞過去
     default: p.head.rotation.x = .35; p.armL.rotation.x = ag.seated ? .9 : 0; p.armR.rotation.x = ag.seated ? .9 : 0;
   }
   if (ag.wait !== Infinity) { ag.wait -= dt; if (ag.wait <= 0) { if (ag.ov) nextStep(ag); else goTo(ag, targetFor(ag)); } }
+}
+// In the elevator: wait at the door facing it, walk in when the doors open, ride facing out (south, toward the camera).
+function rideAnim(ag, dt, t) {
+  const p = ag.p, R = ag.ride, E = floor.elev, pos = p.g.position;
+  p.hips.rotation.x = 0; p.head.rotation.set(0, 0, 0); p.armL.rotation.set(0, 0, 0); p.armR.rotation.set(ag.carry ? 1.0 : 0, 0, 0); p.torso.scale.y = 1; p.cup.visible = false;
+  if (R.phase === 'board') {
+    const k = R.k = Math.min(1, R.k + dt / .9), sw = Math.sin(t * 9 + ag.phase);
+    pos.set(R.fx + (R.tx - R.fx) * k, E.y + (k < 1 ? Math.abs(sw) * .035 : 0), R.fz + (R.tz - R.fz) * k);
+    p.g.rotation.y = k < 1 ? Math.atan2(-(R.tx - R.fx), -(R.tz - R.fz)) : Math.PI; poseLegs(p, k < 1 ? sw * .5 : 0, false); return;
+  }
+  if (R.phase === 'ride') { const s = E.slots[R.slot]; pos.set(E.x + s[0], E.y, E.z + s[1]); p.g.rotation.y = Math.PI; poseLegs(p, 0, false); return; }
+  pos.y = R.from; p.g.rotation.y = Math.atan2(-(E.x - pos.x), -(E.z - pos.z)); poseLegs(p, 0, false); p.head.rotation.x = -.15;   // 等電梯：抬頭看樓層
+}
+// One car. It stops where riders want to get off or people wait (and there is room), nearest first in its current direction;
+// at a stop the doors stay open 1.4 s while people walk out and in.
+function stepElevator(dt) {
+  const E = floor && floor.elev; if (!E) return;
+  const alive = ag => agents.get(ag.key) === ag && ag.ride;
+  E.riders = E.riders.filter(alive); E.waiting = E.waiting.filter(alive);
+  if (E.state === 'door') { if ((E.t -= dt) <= 0) { E.state = 'idle'; for (const ag of E.riders) ag.ride.phase = 'ride'; } }
+  else if (E.state === 'move') {
+    const d = E.goal - E.y, v = Math.min(2.4, .6 + 1.8 * Math.abs(d)) * dt;
+    E.y = Math.abs(d) <= v ? E.goal : E.y + Math.sign(d) * v;
+    if (E.y === E.goal) stopAt(E, E.goal);
+  } else {
+    const room = E.riders.length < E.slots.length, want = [...E.riders.map(a => a.ride.to), ...(room ? E.waiting.map(a => a.ride.from) : [])];
+    if (want.length) {
+      if (want.some(f => Math.abs(f - E.y) < .01)) stopAt(E, E.y);
+      else { let ahead = want.filter(f => E.dir >= 0 ? f > E.y : f < E.y); if (!ahead.length) ahead = want;
+        E.goal = ahead.reduce((b, f) => Math.abs(f - E.y) < Math.abs(b - E.y) ? f : b); E.dir = Math.sign(E.goal - E.y); E.state = 'move'; }
+    }
+  }
+  E.car.position.y = E.y;
+}
+function stopAt(E, f) {
+  for (const ag of E.riders.filter(a => Math.abs(a.ride.to - f) < .01)) {   // 出電梯，從這一層找路到目的地
+    E.riders.splice(E.riders.indexOf(ag), 1); ag.ride = null; ag.fy = ag.gy = f; ag.p.g.position.y = f;
+    const tp = B2T(ag.target.position); ag.path = [[E.door.x, E.door.z], ...route(E.door.x, E.door.z, f, tp.x, tp.z, ag.target.fy || 0, ag.key)]; ag.walking = true;
+  }
+  const used = new Set(E.riders.map(a => a.ride.slot));
+  for (const ag of E.waiting.filter(a => Math.abs(a.ride.from - f) < .01)) {
+    const slot = E.slots.findIndex((_, i) => !used.has(i)); if (slot < 0) break;
+    used.add(slot); E.waiting.splice(E.waiting.indexOf(ag), 1); E.riders.push(ag);
+    const pos = ag.p.g.position, s = E.slots[slot]; Object.assign(ag.ride, { phase: 'board', slot, k: 0, fx: pos.x, fz: pos.z, tx: E.x + s[0], tz: E.z + s[1] });
+  }
+  E.state = 'door'; E.t = 1.4;
+}
+
+// ---------- 交辦：代理人派給另一個代理人的指令（app.js 的 handoffsOf），派的人拿文件夾走過去（格子公寓坐電梯），對方說「收到！」 ----------
+// 每件只播一次（記在瀏覽器）；一次一趟，同一個人派給好幾個人就順路一起送（最多 4 人）；打開看板時最多補播最近 6 件。
+const HAND_KEY = 'cloudlog.handoffs', later = [];
+let handSeen = new Set(), handQ = [], handAt = 4, lastHand = [];
+try { handSeen = new Set(JSON.parse(localStorage.getItem(HAND_KEY) || '[]')); } catch {}
+function markSeen(list) { for (const h of list) handSeen.add(h.id); try { localStorage.setItem(HAND_KEY, JSON.stringify([...handSeen].slice(-300))); } catch {} }
+function queueHandoffs(list) {
+  if (!list) return; lastHand = [...list].sort((a, b) => b.ts - a.ts);
+  const fresh = list.filter(h => !handSeen.has(h.id) && !handQ.some(q => q.id === h.id)).sort((a, b) => a.ts - b.ts);
+  const skip = fresh.slice(0, Math.max(0, fresh.length - 6)); markSeen(skip); handQ.push(...fresh.slice(skip.length));
+}
+function stepHandoffs(t) {
+  for (let i = later.length - 1; i >= 0; i--) if (t >= later[i].t) { const f = later[i].fn; later.splice(i, 1); f(); }
+  if (!handQ.length || t < handAt || !lastOpts.active) return;
+  if ([...agents.values()].some(ag => ag.ov && ag.ov.kind === 'handoff')) return;
+  const from = handQ[0].from, batch = handQ.filter(q => q.from === from).slice(0, 4);
+  handQ = handQ.filter(q => !batch.includes(q)); markSeen(batch); handAt = t + 3;
+  const ag = agents.get(from); if (ag) deliver(ag, batch.filter(h => h.to !== from && agents.get(h.to)));
+}
+function nearSpot(to, key) {   // 收件人旁邊空著的地方（他正在走路就以他要去的地方為準）
+  const a = to.target || { position: [to.p.g.position.x, -to.p.g.position.z, 0], fy: to.fy }, fy = a.fy || 0, c = B2T(a.position);
+  for (const [dx, dz] of [[.8, .5], [-.8, .5], [0, .95], [.95, 0], [-.95, 0], [1.2, 1], [-1.2, 1], [0, -.95]]) {
+    const x = c.x + dx, z = c.z + dz;
+    if (nav.free(x, z, fy)) return { id: 'hand~' + key, type: 'STAND', position: [x, -z, 0], yaw_deg: Math.atan2(-(c.x - x), -(c.z - z)) * 180 / Math.PI, fy, shared: true };
+  }
+  return jitter({ id: 'hand', type: 'STAND', position: a.position, yaw_deg: 0, fy }, key, .9);
+}
+function deliver(ag, list) {
+  if (!ag || !list.length || !floor) return;
+  release(ag.key);
+  const steps = list.map((h, i) => { const to = agents.get(h.to);
+    return { toFn: () => nearSpot(to, ag.key), anim: 'hand', hold: 3.6, say: '交辦：' + h.title, onArrive: () => {
+      const a = to.p.g.position, b = ag.p.g.position; ag.p.g.rotation.y = Math.atan2(-(a.x - b.x), -(a.z - b.z));
+      later.push({ t: now() + 1.3, fn: () => { if (agents.get(to.key) !== to) return; say(to, '收到！', 3); to.docUntil = now() + 6; if (i === list.length - 1) ag.carry = false; } }); } }; });
+  ag.ov = { kind: 'handoff', steps, i: 0, label: '送交辦給 ' + list.map(h => nickOf(agents.get(h.to).group)).join('、') };
+  ag.carry = true; setFaded(ag.p, false); runStep(ag);
 }
 
 renderer.setAnimationLoop(() => {
@@ -857,6 +990,8 @@ renderer.setAnimationLoop(() => {
     const bb = ag.bubble; if (bb.spr.visible && t > bb.until) bb.spr.visible = false;
     if (bb.spr.visible) { bb.spr.position.copy(ag.label.spr.position); bb.spr.center.y = showNames ? -.75 : 0; bb.spr.scale.set(s * 2, s * 2 * 96 / 512, 1); }
   }
+  stepElevator(dt);
+  stepHandoffs(t);
   declutter(dt);
   meetingTalk(t);
   stepFly(t);
@@ -939,6 +1074,9 @@ function stateText(ag) { return ag.ov ? '指揮中：' + ag.ov.label : STATES[ag
 function personMenu(ag) {
   const items = [{ label: '查看紀錄與指令', cls: 'pri', run: () => { if (window.cloudlogBridge) window.cloudlogBridge.open(ag.key); } }, { sep: '讓他做…' }];
   for (const [k, name] of ACTIONS) items.push({ label: name, run: () => command(ag.key, k) });
+  const h = lastHand.find(q => (q.from === ag.key || q.to === ag.key) && agents.get(q.from) && agents.get(q.to));
+  if (h) { const other = agents.get(h.from === ag.key ? h.to : h.from);
+    items.push({ label: h.from === ag.key ? `重播：交辦給 ${shortName(other)}` : `重播：${shortName(other)} 送來的交辦`, run: () => deliver(agents.get(h.from), [h]) }); }
   if (ag.ov) items.push({ label: '停止，回到自動', cls: 'mut', run: () => endOverride(ag) });
   showMenu(shortName(ag) + (ag.group.team ? ' · ' + ag.group.team.label : ''), stateText(ag), items, () => ag.p.g.position.clone().setY(1.2));
 }
@@ -960,7 +1098,8 @@ function stepFly(t) {
 const clampZoom = z => Math.min(controls.maxZoom, Math.max(controls.minZoom, z));
 function focusPoint(p, near) {   // pan to p keeping the viewing direction; zoom in so about `near` metres fit the height
   const { az, el } = camAngles();
-  flyTo(p.clone().addScaledVector(viewDir(az, el), -(p.y - .3) / Math.sin(el)), az, el, clampZoom(Math.max(camera.zoom, VIEW_H / near)));
+  const t = floor && floor.env.tall ? p.clone() : p.clone().addScaledVector(viewDir(az, el), -(p.y - .3) / Math.sin(el));
+  flyTo(t, az, el, clampZoom(Math.max(camera.zoom, VIEW_H / near)));
 }
 function focusFace(obj, w, h, el = .36, margin = 1.6) {   // look straight at a flat screen (its front is the local +z)
   if (aspect < 1) margin = Math.min(margin, 1.15);   // phones: fill the narrow width, the menu goes under it
@@ -972,11 +1111,12 @@ function focusFace(obj, w, h, el = .36, margin = 1.6) {   // look straight at a 
   return { c, right: new THREE.Vector3(n.z, 0, -n.x) };   // right-hand side as seen from the front
 }
 function focusRoom(r) {   // the whole room, seen from the current side
-  const { az, el } = camAngles(), [x0, z0, x1, z1] = r.area, f = frameBox([x0 - .3, z0 - .3, x1 + .3, z1 + .3], az, el, 1.12, [0, 1.6], overlays());
+  const { az, el } = camAngles(), [x0, z0, x1, z1] = r.area, ys = r.ys || [0], tall = !!floor.env.tall;
+  const f = frameBox([x0 - .3, z0 - .3, x1 + .3, z1 + .3], az, el, 1.12, [ys[0], ys[ys.length - 1] + (tall ? 2.3 : 1.6)], overlays(), tall ? null : .3);
   flyTo(f.t, az, el, clampZoom(f.zoom));
 }
 const roomName = r => r.kind === 'office' ? '辦公室' : `${r.label}（${r.cap} 人）`;
-const inRoom = (r, v) => v.x >= r.area[0] && v.x <= r.area[2] && v.z >= r.area[1] && v.z <= r.area[3];
+const inRoom = (r, v) => v.x >= r.area[0] && v.x <= r.area[2] && v.z >= r.area[1] && v.z <= r.area[3] && (!r.ys || (v.y > r.ys[0] - .4 && v.y < r.ys[r.ys.length - 1] + 2));
 const backItem = () => ({ label: '回到全景', cls: 'mut', run: () => fit(true) });
 function roomMenu(r) {
   focusRoom(r);
@@ -1054,14 +1194,18 @@ renderer.domElement.addEventListener('pointerup', e => {
     if ((o = tagged('deskScreen'))) { deskScreenMenu(o.userData.deskScreen); return; }
   }
   // nothing clickable under the pointer: fly to the room that was clicked
-  const pt = new THREE.Vector3();
-  const room = ray.ray.intersectPlane(FLOOR_PLANE, pt) && [...floor.meets, floor.office].find(rm => inRoom(rm, pt));
+  let room = null, best = 1e9;   // the nearest floor under the pointer that belongs to a room (each storey is its own plane)
+  for (const rm of [...floor.meets, floor.office]) for (const y of rm.ys || [0]) {
+    const pt = new THREE.Vector3(); FLOOR_PLANE.constant = -y;
+    if (ray.ray.intersectPlane(FLOOR_PLANE, pt) && inRoom(rm, pt.setY(y + .1))) { const d = pt.distanceTo(ray.ray.origin); if (d < best) { best = d; room = rm; } }
+  }
+  FLOOR_PLANE.constant = 0;
   if (room) roomMenu(room); else closeMenu();
 });
 addEventListener('keydown', e => { if (e.key === 'Escape' && menu.el) closeMenu(); });
 
 // ---------- boot: the scenes are drawn in code, so the office is ready as soon as the data arrives ----------
 resize();
-window.cloudlogOffice = { update, command: (key, kind) => command(key, kind) };
+window.cloudlogOffice = { update, command: (key, kind) => command(key, kind), handoff: h => deliver(agents.get(h.from), [h]), _debug: () => ({ agents, floor, camera }) };
 info.textContent = '等待資料…';
 if (window.cloudlogBridge) window.cloudlogBridge.refresh();

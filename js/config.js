@@ -3,6 +3,9 @@ window.AGENT_OFFICE_CONFIG = {
   // Apps Script 網頁應用程式的網址（部署後拿到的 .../exec），見 README「1. 部署資料來源」。
   endpoint: 'https://script.google.com/macros/s/AKfycbzXIka-o-7BVZwFvwW8I6cBetCHB1jG9Trrspm3zTGyk1WLlenFf7-Ootaevy7-0mYpUQ/exec',
 
+  // Google Drive 三個資料夾的 ID（和 apps-script/Code.gs 的 FOLDERS 一樣）：給其他 AI 的排程提示詞用（側欄「複製排程提示詞」）。
+  folders: { records: '1tQdylp4A4dEwwrIg02F_rXz_YQMlh0P9', meetings: '1pnAenSepEr8SwEWr_nM6rozP-f73MJcp', commands: '1kkskSf6TDcHaAxDwv9M_ZDxgsBmYGMGm' },
+
   // 辦公室座位的 TEAM 順序：同一個 TEAM 坐同一組桌、依這個順序排；沒列到的 TEAM 排在後面。
   officeTeams: ['DofLab', 'DofGM', 'NCUT_PJ', 'GPT Pro', 'GPT Plus', 'Gemini', 'Grok', 'Muse'],
 

@@ -64,6 +64,8 @@
    - `agents`（可省略）：代理人暱稱與 3D 外觀，以 email＋TEAM 對應。沒列到的人顯示 email 的 @ 前段。
    - 其他 AI（ChatGPT、Gemini…）也可以加進 `agents`，標 `ext: true, keep: true`，TEAM 寫平台名稱；用法見 [其他 AI 加入雲端辦公室](other-ai.md)。
    - `theme`：預設配置，`cells`（格子公寓）或 `theater`（劇場式）。場景全部用程式畫，不需要另外的模型檔。
+   - `folders`（可省略）：Drive 三個資料夾的 ID（和 `Code.gs` 的 `FOLDERS` 一樣），填了之後其他 AI 的側欄才有「複製排程提示詞」。
+   - 用「雲端會議」技能的直接交辦時，名冊改了就跑 `python3 skills/update-roster.py` 把名冊寫進技能，再重新上傳技能。
 2. 規劃頁：不需要的話，把 `js/plan.js` 改成只有一行 `window.AGENT_OFFICE_PLAN = null;`，「規劃」按鈕就會隱藏；
    要用的話，照原本的欄位改成你自己的內容。
 3. （可選）`CLAUDE.md` 是原作者的維護筆記，可以刪掉或改寫成你自己的。

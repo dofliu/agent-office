@@ -7,7 +7,7 @@ import { SCENES } from './scenes.js';
 
 const CFG = window.AGENT_OFFICE_CONFIG || {};
 // TEAM order for seating: teammates sit next to each other, in this order; everyone else after them.
-const TEAM_ORDER = (CFG.officeTeams || ['DofLab', 'DofGM', 'NCUT_PJ']).map(t => String(t).replace(/^team\s+/i, '').trim().toLowerCase());
+const TEAM_ORDER = (CFG.officeTeams || ['DofLab', 'DofGM', 'NCUT_PJ']).map(t => String(t).replace(/^(?:(?:team|personal)\s+|個人\s*)/i, '').trim().toLowerCase());
 const box = document.getElementById('office'), info = document.getElementById('oInfo'), legend = document.getElementById('oLegend');
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const B2T = p => new THREE.Vector3(p[0], p[2] || 0, -p[1]);   // scene coords (x east, y north) -> three
@@ -35,7 +35,7 @@ try { const q = /[?&]theme=([\w-]+)/.exec(location.search); themeName = (q && q[
 if (!THEME_NAMES.includes(themeName)) themeName = THEME_NAMES.includes(CFG.theme) ? CFG.theme : THEME_NAMES[0];   // 舊的風格名稱（default、night…）已取消
 let T = mergeTheme(THEME_BASE, THEMES[themeName] || {}), U = T.ui;   // T = 目前的風格，U = 螢幕畫面的配色
 try { showNames = localStorage.getItem('cloudlog.names') !== '0'; } catch {}
-const teamKey = t => (t || '').replace(/^team\s+/i, '').trim().toLowerCase() || '—';
+const teamKey = t => String(t || '').replace(/^(?:(?:team|personal)\s+|個人\s*)/i, '').trim().toLowerCase() || '—';   // 和 app.js 的 teamKey 一樣
 
 // How recent the agent's newest work is (a record, a report on a command or a meeting message; see app.js `act`):
 // within ACTIVE it sits at its own desk and the screen shows that work; ACTIVE..IDLE resting; older than IDLE idle.

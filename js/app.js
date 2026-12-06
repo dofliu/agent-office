@@ -102,9 +102,10 @@
     return `${p.year}${p.month}${p.day}${p.hour === '24' ? '00' : p.hour}${p.minute}${p.second}`; };
   const rand4 = () => Math.random().toString(36).slice(2, 6).padEnd(4, 'x');
   const tsOf = (t, f) => { const v = parseTime14(t || ''); return isNaN(v) ? (Date.parse(f && f.modifiedTime) || 0) : v; };
-  const teamKey = t => (t || '').replace(/^team\s+/i, '').trim().toLowerCase() || '—';
-  // nicknames + 3D looks from config.agents (email + TEAM); "Personal Pro" and "TEAM Pro" both match "Pro"
-  const nickTeam = t => String(t || '').replace(/^(team|personal)\s+/i, '').trim().toLowerCase();
+  // TEAM 開頭的「TEAM 」「Personal 」「個人」都去掉：TEAM Pro、Personal Pro、個人Pro 都算 Pro
+  const TEAM_PRE = /^(?:(?:team|personal)\s+|個人\s*)/i;
+  const teamKey = t => String(t || '').replace(TEAM_PRE, '').trim().toLowerCase() || '—';
+  const nickTeam = t => String(t || '').replace(TEAM_PRE, '').trim().toLowerCase();
   const NICKS = new Map((CFG.agents || []).filter(x => x && x.account && x.nick).map(x => [String(x.account).trim().toLowerCase() + '|' + nickTeam(x.team), x]));
   // 公開精簡版的 email 是雜湊碼（'#' + SHA-256 前 10 碼，見 Code.gs 的 hashAcc_）；把設定裡的 email 算一次對照
   const HASHED = new Map(), HASH_OF = new Map();   // HASHED：雜湊碼 → email；HASH_OF：email → 雜湊碼
@@ -153,7 +154,7 @@
     const teamCounts = {}, spell = {};
     for (const r of recs) {
       const k = teamKey(r.team); teamCounts[k] = (teamCounts[k] || 0) + 1;
-      const label = (r.team || '').replace(/^team\s+/i, '').trim() || '未標示';
+      const label = String(r.team || '').replace(TEAM_PRE, '').trim() || '未標示';
       spell[k] = spell[k] || {}; spell[k][label] = (spell[k][label] || 0) + 1;
     }
     for (const x of EXT) { const k = teamKey(x.team); if (teamCounts[k] == null) { teamCounts[k] = 0; spell[k] = { [x.team]: 1 }; } }   // 其他 AI 還沒有紀錄時也有 TEAM

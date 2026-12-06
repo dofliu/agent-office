@@ -4,6 +4,9 @@ window.AGENT_OFFICE_CONFIG = {
   // 你自己部署的 Apps Script 網頁應用程式網址（結尾是 /exec）。留空時看板會提示尚未設定資料來源。
   endpoint: '',
 
+  // Google Drive 三個資料夾的 ID（和 apps-script/Code.gs 的 FOLDERS 一樣）：給其他 AI 的排程提示詞用；留空時不顯示「複製排程提示詞」。
+  folders: { records: '', meetings: '', commands: '' },
+
   // 辦公室座位的 TEAM 順序：同一個 TEAM 坐同一組桌、依這個順序排；沒列到的 TEAM 排在後面。
   officeTeams: ['TeamA', 'TeamB'],
 

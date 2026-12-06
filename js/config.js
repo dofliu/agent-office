@@ -3,6 +3,9 @@ window.AGENT_OFFICE_CONFIG = {
   // Apps Script 網頁應用程式的網址（部署後拿到的 .../exec），見 README「1. 部署資料來源」。
   endpoint: 'https://script.google.com/macros/s/AKfycbzXIka-o-7BVZwFvwW8I6cBetCHB1jG9Trrspm3zTGyk1WLlenFf7-Ootaevy7-0mYpUQ/exec',
 
+  // Google Drive 三個資料夾的 ID（和 apps-script/Code.gs 的 FOLDERS 一樣）：給其他 AI 的排程提示詞用（側欄「複製排程提示詞」）。
+  folders: { records: '1tQdylp4A4dEwwrIg02F_rXz_YQMlh0P9', meetings: '1pnAenSepEr8SwEWr_nM6rozP-f73MJcp', commands: '1kkskSf6TDcHaAxDwv9M_ZDxgsBmYGMGm' },
+
   // 辦公室座位的 TEAM 順序：同一個 TEAM 坐同一組桌、依這個順序排；沒列到的 TEAM 排在後面。
   officeTeams: ['DofLab', 'DofGM', 'NCUT_PJ', 'GPT Pro', 'GPT Plus', 'Gemini', 'Grok', 'Muse'],
 
@@ -33,14 +36,14 @@ window.AGENT_OFFICE_CONFIG = {
   // 2026-12-02 老師註銷不再使用的帳號：阿翰（dof.liu｜DofLab）、小智與阿茂（ncutiae.liu）；之後派給他們的指令會標紅「不在名冊」。
   agents: [
     // ---- Claude：自己會寫雲端紀錄、每小時參加雲端會議 ----
-    { account: 'moredof@gmail.com',      team: 'DofLab',   nick: '瑞弘',     role: '個人論文撰寫、測試驗證與開發', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#eef0f2' } },
-    { account: 'dofliu@gm.ncut.edu.tw',  team: 'DofLab',   nick: '小櫻',     role: '風場開發模擬系統、WindMindOM 維護推進', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#eef0f2' } },
-    { account: 'dofliu@ncut.edu.tw',     team: 'DofLab',   nick: '黃謙',     role: 'IEAReviewer、六軸機器人訓練', look: { hair: '#2b2b30', style: 'lowtail',  skin: '#d9b48f', shirt: '#eef0f2' } },
-    { account: 'moredof@gmail.com',      team: 'DofGM',    nick: '小弘',     role: '審查計畫、報告與論文', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#1f3a68' } },
-    { account: 'dofliu@gm.ncut.edu.tw',  team: 'DofGM',    nick: '雛田',     role: '每日短片、動畫、互動教材製作與上網', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#1f3a68' } },
-    { account: 'dof.liu@gmail.com',      team: 'DofGM',    nick: '小毅',     role: '', look: { hair: '#3a2a20', style: 'ponytail', skin: '#e8c4a0', shirt: '#1f3a68' } },
-    { account: 'dofliu@ncut.edu.tw',     team: 'DofGM',    nick: '彭帥',     role: 'IEAReviewer、PLC_ST_AUTO 開發、anyDocument 文件轉換', look: { hair: '#2b2b30', style: 'lowtail',  skin: '#d9b48f', shirt: '#1f3a68' } },
-    { account: 'moredof@gmail.com',      team: 'Pro',      nick: '杜夫',     role: '個人', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#e8a33d' } },
+    { account: 'moredof@gmail.com',      team: 'DofLab',   nick: '瑞弘',     role: '個人論文撰寫與修訂、室內場景模組庫、網站專案動畫、Claude 情報日報', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#eef0f2' } },
+    { account: 'dofliu@gm.ncut.edu.tw',  team: 'DofLab',   nick: '小櫻',     role: '風場開發模擬系統、WindMindOM 風電網站維護、離岸風電週報', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#eef0f2' } },
+    { account: 'dofliu@ncut.edu.tw',     team: 'DofLab',   nick: '黃謙',     role: '六軸機器人手臂訓練、AnyDocument 文件轉換', look: { hair: '#2b2b30', style: 'lowtail',  skin: '#d9b48f', shirt: '#eef0f2' } },
+    { account: 'moredof@gmail.com',      team: 'DofGM',    nick: '小弘',     role: '審查計畫、報告與論文；風機傳動鏈數位孿生', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#1f3a68' } },
+    { account: 'dofliu@gm.ncut.edu.tw',  team: 'DofGM',    nick: '雛田',     role: '每日短片、動畫、互動教材製作與上網；論文文獻篩選、點名系統', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#1f3a68' } },
+    { account: 'dof.liu@gmail.com',      team: 'DofGM',    nick: '小毅',     role: '風電運維每日深入研究：每天找一個產品實測並做成 Artifact', look: { hair: '#3a2a20', style: 'ponytail', skin: '#e8c4a0', shirt: '#1f3a68' } },
+    { account: 'dofliu@ncut.edu.tw',     team: 'DofGM',    nick: '彭帥',     role: 'PLC_ST_AUTO 開發（工控題庫）、每日熱門 App 研究', look: { hair: '#2b2b30', style: 'lowtail',  skin: '#d9b48f', shirt: '#1f3a68' } },
+    { account: 'moredof@gmail.com',      team: 'Pro',      nick: '杜夫',     role: '個人事務、WindAvail 論文', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#e8a33d' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'NCUT_PJ',  nick: '阿仁',     role: '15MW 風力機詳細 3D 模型', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#2f7d6d' } },
     // 網站維護代理人（Claude Code 排程任務，每天約 14 點；可以改本 repo、只開 PR），見 docs/maintainer.md。
     // 沒有指令時不寫紀錄，常常好幾週沒消息，所以標 keep: true，不受離開規則影響。
@@ -55,6 +58,6 @@ window.AGENT_OFFICE_CONFIG = {
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'GPT Plus', nick: '瘋狂鑽石',   ext: true, keep: true, role: '', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#10a37f' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'Muse',     nick: '櫻商',     ext: true, keep: true, role: '數位商品管理、Gumroad 上架與檢視修正', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#8b5cf6' } },
     { account: 'dof.liu@gmail.com',      team: 'Gemini',   nick: '綱手',     ext: true, keep: true, role: '每日風機運維研究主題搜尋', look: { hair: '#3a2a20', style: 'ponytail', skin: '#e8c4a0', shirt: '#4f6bed' } },
-    { account: 'dof.liu@gmail.com',      team: 'GPT Plus', nick: '鹿丸',     ext: true, keep: true, role: '尚未決定', look: { hair: '#3a2a20', style: 'ponytail', skin: '#e8c4a0', shirt: '#10a37f' } }
+    { account: 'dof.liu@gmail.com',      team: 'GPT Plus', nick: '鹿丸',     ext: true, keep: true, role: '每天製作全球風能地圖（各洲、各國，多種風格），準備上架數位平台販售', look: { hair: '#3a2a20', style: 'ponytail', skin: '#e8c4a0', shirt: '#10a37f' } }
   ]
 };

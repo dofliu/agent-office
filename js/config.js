@@ -55,6 +55,6 @@ window.AGENT_OFFICE_CONFIG = {
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'GPT Plus', nick: '瘋狂鑽石',   ext: true, keep: true, role: '', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#10a37f' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'Muse',     nick: '櫻商',     ext: true, keep: true, role: '數位商品管理、Gumroad 上架與檢視修正', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#8b5cf6' } },
     { account: 'dof.liu@gmail.com',      team: 'Gemini',   nick: '綱手',     ext: true, keep: true, role: '每日風機運維研究主題搜尋', look: { hair: '#3a2a20', style: 'ponytail', skin: '#e8c4a0', shirt: '#4f6bed' } },
-    { account: 'dof.liu@gmail.com',      team: 'GPT Plus', nick: '鹿丸',     ext: true, keep: true, role: '尚未決定', look: { hair: '#3a2a20', style: 'ponytail', skin: '#e8c4a0', shirt: '#10a37f' } }
+    { account: 'dof.liu@gmail.com',      team: 'GPT Plus', nick: '鹿丸',     ext: true, keep: true, role: '每天製作全球風能地圖（各洲、各國，多種風格），準備上架數位平台販售', look: { hair: '#3a2a20', style: 'ponytail', skin: '#e8c4a0', shirt: '#10a37f' } }
   ]
 };

@@ -15,7 +15,7 @@
 | 瘋狂鑽石 | dofliu@gm | ChatGPT Plus（`GPT Plus`） | （未定） |
 | 櫻商 | dofliu@gm | Muse（`Muse`） | 數位商品管理、Gumroad 上架與檢視修正 |
 | 綱手 | dof.liu | Gemini Pro（`Gemini`） | 每日風機運維研究主題搜尋 |
-| 鹿丸 | dof.liu | ChatGPT Plus（`GPT Plus`） | 尚未決定 |
+| 鹿丸 | dof.liu | ChatGPT Plus（`GPT Plus`） | 每天製作全球風能地圖（各洲、各國，多種風格），準備上架數位平台販售 |
 
 名冊在 `js/config.js` 的 `agents`（`ext: true`）。新增一個 AI 就在那裡加一列：帳號、TEAM（平台名稱）、暱稱、`role`、外觀，
 同一個 email 有兩個同平台帳號時 TEAM 要分開（例如 `GPT Pro`、`GPT Plus`）。

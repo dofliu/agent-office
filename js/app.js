@@ -272,10 +272,12 @@
     }
     // 兩週以上沒有任何消息的代理人（帳號已取消等）不再出現：不畫在辦公室與圓框，也不會出現在發起會議、建立專案的名單裡
     const keepOf = a => { const c = agentCfg(a.account, a.latest.team); return !!(c && c.keep); };   // config 標 keep 的人（例如只在有指令時才工作的阿誠）不受離開規則影響
-    const gone = DISMISS_DAYS ? accounts.filter(a => !keepOf(a) && Date.now() - a.act.ts > DISMISS_DAYS * 86400e3) : [];
+    // config 標 hide 的人（2026-12-06：連不上雲端資料夾的三個 GPT Plus）直接不顯示，和離開的人一樣處理；a.hidden 用來寫不同的說明
+    const hideOf = a => { const c = agentCfg(a.account, a.latest.team); return !!(c && c.hide); };
+    const gone = accounts.filter(a => (a.hidden = hideOf(a)) || (DISMISS_DAYS > 0 && !keepOf(a) && Date.now() - a.act.ts > DISMISS_DAYS * 86400e3));
     const active = gone.length ? accounts.filter(a => !gone.includes(a)) : accounts;
     // 老師待辦：等老師決定的事，以及卡住、拖太久、逾期、資料不完整的事
-    const toGone = c => gone.some(a => isMe(c.cmd.to, a)); lastGone = gone;
+    const toGone = c => gone.find(a => isMe(c.cmd.to, a)); lastGone = gone;   // 回傳那個人（a.hidden 分得出是不顯示還是離開）
     const todo = { rulings: mlist.filter(x => x.awaitingRuling), approvals: clist.filter(c => c.view === 'awaiting_approval'), reqs: rlist.filter(r => r.status === 'pending'),
       projReqs: pqlist.filter(r => r.status === 'pending'), blocked: clist.filter(c => c.view === 'blocked'),
       slow: clist.filter(c => ['new', 'received', 'in_progress'].includes(c.view) && Date.now() - c.cmd.ts > SLOW_DAYS * 86400e3 && !extOf(c.cmd.to)),   // 其他 AI 要等老師去叫它，不算拖太久
@@ -292,7 +294,9 @@
   function render() {
     const m = model();
     $('sAcc').textContent = m.accounts.length || (Object.keys(state.files).length ? 0 : '–');
-    $('sAcc').parentElement.title = m.gone.length ? `另有 ${m.gone.length} 組超過 ${DISMISS_DAYS} 天沒有任何消息，視為已離開、不再顯示：${m.gone.map(a => a.nick + '・' + (a.team ? a.team.label : '')).join('、')}` : '';
+    const who = l => l.map(a => a.nick + '・' + (a.team ? a.team.label : '')).join('、'), left = m.gone.filter(a => !a.hidden), hid = m.gone.filter(a => a.hidden);
+    $('sAcc').parentElement.title = [left.length ? `另有 ${left.length} 組超過 ${DISMISS_DAYS} 天沒有任何消息，視為已離開、不再顯示：${who(left)}` : '',
+      hid.length ? `另有 ${hid.length} 組在 config.js 設定為不顯示：${who(hid)}` : ''].filter(Boolean).join('\n');
     $('sMail').textContent = m.recs.length ? m.emails : '–';
     $('sRec').textContent = m.recCount || (Object.keys(state.files).length ? 0 : '–');
     $('sToday').textContent = m.recs.length ? m.today : '–';
@@ -595,7 +599,8 @@
   function cancelButton(c) {
     const msg = cancelMsg && cancelMsg.id === c.id ? el('p', { class: 'm-status ' + (cancelMsg.bad ? 'bad' : 'ok') }, cancelMsg.text) : null;
     if (!isAdmin || ['done', 'declined', 'cancelled'].includes(c.view)) return msg;
-    const why = !inRoster(c.cmd.to) ? '收件人不在名冊' : lastGone.some(a => isMe(c.cmd.to, a)) ? `收件人超過 ${DISMISS_DAYS} 天沒有消息` : '老師在看板取消';
+    const g = lastGone.find(a => isMe(c.cmd.to, a));
+    const why = !inRoster(c.cmd.to) ? '收件人不在名冊' : g ? (g.hidden ? '收件人不在辦公室（設定為不顯示）' : `收件人超過 ${DISMISS_DAYS} 天沒有消息`) : '老師在看板取消';
     return el('div', { class: 'm-row' }, armed('cx:' + c.id, '取消指令', '確定取消？代理人不會再做', () => cancelCmd(c, why), 'btn sm danger'), msg);
   }
   async function cancelCmd(c, note) {
@@ -882,13 +887,18 @@
   }
 
   // ---------- management: writes run once per click, never retried ----------
+  // Drive 只讓檔案的擁有者移到垃圾桶：別的 Google 帳號直接寫進來的檔案（例如用自己帳號連雲端硬碟的其他 AI），Code.gs 會跳過、列在 skipped
+  const skippedNote = list => { list = list || []; if (!list.length) return '';
+    const owners = [...new Set(list.map(x => x.owner).filter(Boolean))];
+    return `有 ${list.length} 筆是別的 Google 帳號${owners.length ? `（${owners.join('、')}）` : ''}建立的，Drive 只讓擁有者刪除，已跳過、保持原樣；要刪請用那個帳號到 Drive 刪。`; };
   async function trashFiles(ids, groupKey) {
     if (!isAdmin || opBusy) return;
     opMsg = null; opBusy = `移到垃圾桶中…（${ids.length} 筆）`; render();
     try {
       const r = await api('trash', { ids });
       for (const id of r.trashed || []) { delete state.files[id]; delete state.mfiles[id]; delete state.cfiles[id]; }
-      opMsg = { text: `已把 ${(r.trashed || []).length} 筆移到 Google Drive 垃圾桶（30 天內可還原）。` };
+      const n = (r.trashed || []).length, sk = r.skipped || [];
+      opMsg = { bad: !n && sk.length > 0, text: [n || !sk.length ? `已把 ${n} 筆移到 Google Drive 垃圾桶（30 天內可還原）。` : '', skippedNote(sk)].filter(Boolean).join('\n') };
     } catch (e) { opMsg = { bad: true, text: apiMsg(e) }; }
     opBusy = ''; lsSet(LS_CACHE, JSON.stringify(state)); render();
   }
@@ -899,7 +909,8 @@
       const r = await api('retag', { ids, team: newTeam });
       for (const id of r.trashed || []) delete state.files[id];
       for (const f of r.created || []) state.files[f.id] = { id: f.id, title: f.title, modifiedTime: f.modified, viewUrl: 'https://drive.google.com/file/d/' + f.id + '/view', rec: normalizeRec(f.data, { title: f.title, modifiedTime: f.modified }) };
-      opMsg = { text: `已把 ${(r.created || []).length} 筆改到 TEAM「${newTeam}」，原檔已移到垃圾桶。` };
+      const n = (r.created || []).length, sk = r.skipped || [];
+      opMsg = { bad: !n && sk.length > 0, text: [n || !sk.length ? `已把 ${n} 筆改到 TEAM「${newTeam}」，原檔已移到垃圾桶。` : '', skippedNote(sk)].filter(Boolean).join('\n') };
       fixTeam = '';
     } catch (e) { opMsg = { bad: true, text: apiMsg(e) }; }
     opBusy = ''; lsSet(LS_CACHE, JSON.stringify(state)); render();
@@ -937,7 +948,7 @@ ${SAY_FMT}
   const FOLDERS = CFG.folders || {}, hasFolders = !!(FOLDERS.records && FOLDERS.meetings && FOLDERS.commands);
   const folderUrl = id => 'https://drive.google.com/drive/folders/' + id;
   const selfOf = a => { const x = extOf({ account: a.account, team: a.team ? a.team.label : '' }) || {}; return { nick: a.nick, account: x.account || a.account, team: x.team || (a.team ? a.team.label : ''), role: x.role || a.role || '' }; };
-  const rosterLines = me => (CFG.agents || []).filter(x => x && x.account && x.nick && !(x.account === me.account && nickTeam(x.team) === nickTeam(me.team)))
+  const rosterLines = me => (CFG.agents || []).filter(x => x && x.account && x.nick && !x.hide && !(x.account === me.account && nickTeam(x.team) === nickTeam(me.team)))
     .map(x => `- ${x.nick}｜${x.account}｜${x.team}｜${x.role || '（未定）'}${x.team === 'DEV' ? '（只接受老師的指令，不要派給他）' : ''}`).join('\n');
   const meJson = me => `{"account":"${me.account}","team":"${me.team}"}`;
   function schedTest(a) {
@@ -1197,7 +1208,7 @@ ${rosterLines(me)}
     const host = $('drawerHost'), t = m.todo;
     const closeBtn = el('button', { class: 'close', type: 'button', 'aria-label': '關閉', onclick: closeDrawer }, '×');
     const sect = (title, list, hint, body) => list.length ? el('div', { class: 'sect' }, el('h2', {}, title, el('span', { class: 'badge' }, String(list.length))), hint ? el('p', { class: 'hint' }, hint) : null, body) : null;
-    const goneTag = c => t.toGone(c) ? el('p', { class: 'hint warn' }, '收件人已超過 ' + DISMISS_DAYS + ' 天沒有消息（可能已離開），這條指令大概不會有人做。') : null;
+    const goneTag = c => { const g = t.toGone(c); return g ? el('p', { class: 'hint warn' }, g.hidden ? '收件人設定為不顯示（不在辦公室），這條指令大概不會有人做。' : '收件人已超過 ' + DISMISS_DAYS + ' 天沒有消息（可能已離開），這條指令大概不會有人做。') : null; };
     const cmdRow = c => { const li = cmdItem(c, partyName(c.cmd.to)); const g = goneTag(c); if (g) li.append(g);
       const a = m.accounts.find(q => isMe(c.cmd.to, q)); if (a) li.append(el('div', { class: 'm-row' }, el('button', { class: 'btn sm', type: 'button', onclick: () => openDrawer(a.key) }, `看 ${a.nick} 的側欄 ›`))); return li; };
     const meetRow = (q, tag, cls, extra) => el('li', {}, el('button', { class: 'mrow', type: 'button', onclick: () => openMeetings(q.id) },

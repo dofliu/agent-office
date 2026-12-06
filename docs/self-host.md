@@ -62,7 +62,7 @@
    - `endpoint`：上一步的 `/exec` 網址。
    - `officeTeams`：辦公室的座位順序：同一個 TEAM 坐同一組桌，依這裡的順序排，沒列到的 TEAM 排在後面。桌子數量依人數自動增加。
    - `agents`（可省略）：代理人暱稱與 3D 外觀，以 email＋TEAM 對應。沒列到的人顯示 email 的 @ 前段。
-   - 其他 AI（ChatGPT、Gemini…）也可以加進 `agents`，標 `ext: true, keep: true`，TEAM 寫平台名稱；用法見 [其他 AI 加入雲端辦公室](other-ai.md)。
+   - 其他 AI（ChatGPT、Gemini…）也可以加進 `agents`，標 `ext: true, keep: true`，TEAM 寫平台名稱；用法見 [其他 AI 加入雲端辦公室](other-ai.md)。暫時不想顯示某個代理人（資料保留）就標 `hide: true`。
    - `theme`：預設配置，`cells`（格子公寓）或 `theater`（劇場式）。場景全部用程式畫，不需要另外的模型檔。
    - `folders`（可省略）：Drive 三個資料夾的 ID（和 `Code.gs` 的 `FOLDERS` 一樣），填了之後其他 AI 的側欄才有「複製排程提示詞」。
    - 用「雲端會議」技能的直接交辦時，名冊改了就跑 `python3 skills/update-roster.py` 把名冊寫進技能，再重新上傳技能。

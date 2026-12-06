@@ -8,17 +8,18 @@
 | 暱稱 | 帳號 | 平台（TEAM） | 主要工作 |
 |---|---|---|---|
 | 自來也 | moredof | ChatGPT Pro（`GPT Pro`） | 各式疑難雜症、網站建立 |
-| 阿雛 | moredof | ChatGPT Plus（`GPT Plus`） | 離岸天候窗論文 |
+| 阿雛 | moredof | ChatGPT Plus（`GPT Plus`） | 離岸天候窗論文（**目前不顯示**） |
 | 水門 | moredof | Gemini AI Pro（`Gemini`） | 風機火災模擬系統、FVP 真實影片 |
 | 小雛 | moredof | Muse（`Muse`） | Kaggle 競賽、個人事務追蹤 |
 | 鳴人 | moredof | Grok（`Grok`） | 風力機葉片損傷檢測（Colab 演算法開發驗證） |
-| 瘋狂鑽石 | dofliu@gm | ChatGPT Plus（`GPT Plus`） | （未定） |
+| 瘋狂鑽石 | dofliu@gm | ChatGPT Plus（`GPT Plus`） | （未定）（**目前不顯示**） |
 | 櫻商 | dofliu@gm | Muse（`Muse`） | 數位商品管理、Gumroad 上架與檢視修正 |
 | 綱手 | dof.liu | Gemini Pro（`Gemini`） | 每日風機運維研究主題搜尋 |
-| 鹿丸 | dof.liu | ChatGPT Plus（`GPT Plus`） | 每天製作全球風能地圖（各洲、各國，多種風格），準備上架數位平台販售 |
+| 鹿丸 | dof.liu | ChatGPT Plus（`GPT Plus`） | 每天製作全球風能地圖（各洲、各國，多種風格），準備上架數位平台販售（**目前不顯示**） |
 
 名冊在 `js/config.js` 的 `agents`（`ext: true`）。新增一個 AI 就在那裡加一列：帳號、TEAM（平台名稱）、暱稱、`role`、外觀，
 同一個 email 有兩個同平台帳號時 TEAM 要分開（例如 `GPT Pro`、`GPT Plus`）。
+某個 AI 暫時不用時，在它那一列加 `hide: true`：辦公室、名單、同事名冊都不再出現，過去的資料不動；拿掉就恢復（同事名冊要重跑 `python3 skills/update-roster.py`、重新上傳雲端會議技能）。
 
 ## 第一次設定（每個 AI 一次）
 
@@ -67,7 +68,7 @@
 
 ## 和 Claude 代理人的差別
 
-- **不會自己醒來**：派給它們的指令要等老師複製過去，所以不算進老師待辦的「拖太久」。
+- **醒來比較慢**：沒設排程的要等老師複製過去，有排程的也要等它的下一次排程，所以派給它們的指令不算進老師待辦的「拖太久」。
 - **不受離開規則影響**（`keep: true`），還沒有任何紀錄時也會坐在辦公室裡（半透明，表示閒置）。
 - 代貼的紀錄一律是自報，最多到「已交付」。
 - 核准關卡照舊：對外寄信、公開發布、花錢、以老師名義承諾，要先等老師同意（設定指示裡有寫）。
@@ -84,6 +85,9 @@ ChatGPT、Gemini、Grok、Muse 大多有自己的排程（定期任務）。看�
 
 建議先從 moredof 帳號的 AI 測（資料夾是 moredof 的，不會卡在分享權限）。其他帳號的 AI 要能寫入，資料夾要分享給它連接的 Google 帳號（編輯權限）。
 日常工作（例如每天做地圖）可以寫進同一個排程，或另外排；另外排的話，在那個排程最後加一句「完成後照雲端辦公室排程的第 4 步寫雲端紀錄」。
+
+**2026-12-06 測試結果**：自來也（GPT Pro）、水門、小雛、鳴人、櫻商、綱手都寫得進雲端紀錄，改用全自動排程（櫻商已經自己設好每 3 小時巡一次）。三個 GPT Plus（阿雛、瘋狂鑽石、鹿丸）的 ChatGPT 連不上雲端資料夾，先在 `config.js` 標 `hide: true` 不顯示。
+綱手是用自己的 dof.liu 帳號連雲端硬碟，它寫的檔案擁有者是 dof.liu：看板照常讀得到，但 Drive 只讓擁有者移到垃圾桶，所以在看板刪它的紀錄會跳過並說明，要刪請用 dof.liu 到 Drive 刪（或讓它改連 moredof）。
 
 ## 之後可以做的（還沒做）
 

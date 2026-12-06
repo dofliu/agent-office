@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """把 js/config.js 的代理人名冊寫進「雲端會議」技能（skills/cloud-meeting/SKILL.md 的〈代理人名冊〉）。
 
-代理人直接交辦時，收件人的 account 與 team 要從名冊原樣複製，所以名冊改了（新增、註銷、改負責工作）就跑一次：
+代理人直接交辦時，收件人的 account 與 team 要從名冊原樣複製，所以名冊改了（新增、註銷、改負責工作、標 hide）就跑一次：
     python3 skills/update-roster.py
 再重新打包技能、請老師上傳。
 """
@@ -26,10 +26,12 @@ def roster():
             continue
         acc, team, nick, role = field(line, 'account'), field(line, 'team'), field(line, 'nick'), field(line, 'role')
         ext = re.search(r'\bext:\s*true', line) is not None
+        if re.search(r'\bhide:\s*true', line):   # 設定為不顯示的人不在辦公室，不能交辦
+            continue
         if team == 'DEV':
             note = '網站維護，**不能直接交辦**（只接受老師的指令）'
         elif ext:
-            note = '其他 AI（老師代貼，回覆較慢）'
+            note = '其他 AI（依自己平台的排程來辦公室，回覆較慢）'
         else:
             note = 'Claude 代理人'
         rows.append(f'| {nick} | `{acc}` | `{team}` | {role or "（未定）"} | {note} |')

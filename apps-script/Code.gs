@@ -499,35 +499,41 @@ const ACTIONS = {
     return out;
   },
 
-  // 移到垃圾桶（30 天內可在 Drive 還原）；只接受三個資料夾裡的檔案
+  // 移到垃圾桶（30 天內可在 Drive 還原）；只接受三個資料夾裡的檔案。
+  // Drive 只讓擁有者把檔案移到垃圾桶：別的 Google 帳號直接寫進來的檔案（例如用自己帳號連雲端硬碟的其他 AI）刪不掉，跳過並列在 skipped，其他照刪（2026-12-06）。
   trash: req => {
-    const trashed = [];
+    const trashed = [], skipped = [];
     for (const id of arr_(req.ids, 200)) {
       const f = ownFile_(id); if (!f) continue;
-      f.setTrashed(true); trashed.push(f.getId());
+      try { f.setTrashed(true); trashed.push(f.getId()); } catch (e) { skipped.push(skipInfo_(f)); }
     }
-    return { trashed: trashed };
+    return { trashed: trashed, skipped: skipped };
   },
 
-  // 改 TEAM：用新 TEAM 另存一份（同檔名），再把原檔移到垃圾桶
+  // 改 TEAM：先把原檔移到垃圾桶，成功了才用新 TEAM 另存一份（同檔名）；刪不掉的（別的帳號建立的）跳過，不然會多出一份重複的紀錄
   retag: req => {
     const team = str_(req.team, 40); if (!team) throw bad_('需要新的 TEAM 名稱');
-    const created = [], trashed = [];
+    const created = [], trashed = [], skipped = [];
     for (const id of arr_(req.ids, 200)) {
       const f = ownFile_(id, FOLDERS.records); if (!f) continue;
       const obj = JSON.parse(f.getBlob().getDataAsString('UTF-8').replace(/^﻿/, ''));
       const k = ['team', 'TEAM', 'Team', '所屬'].filter(x => x in obj)[0] || 'team';
       obj[k] = team;
-      created.push(create_(FOLDERS.records, f.getName(), obj));
-      f.setTrashed(true); trashed.push(f.getId());
+      try { f.setTrashed(true); } catch (e) { skipped.push(skipInfo_(f)); continue; }
+      try { created.push(create_(FOLDERS.records, f.getName(), obj)); } catch (e) { f.setTrashed(false); throw e; }   // 另存失敗就把原檔救回來
+      trashed.push(f.getId());
     }
-    return { created: created, trashed: trashed };
+    return { created: created, trashed: trashed, skipped: skipped };
   }
 };
 
 function create_(folderId, name, obj) {
   const f = DriveApp.getFolderById(folderId).createFile(name, JSON.stringify(obj), 'application/json');
   return { id: f.getId(), title: f.getName(), modified: f.getLastUpdated().toISOString(), data: obj };
+}
+function skipInfo_(f) {
+  let owner = ''; try { const o = f.getOwner(); owner = o ? o.getEmail() : ''; } catch (e) { /* 看不到擁有者就留空 */ }
+  return { id: f.getId(), title: f.getName(), owner: owner };
 }
 function ownFile_(id, onlyFolder) {
   if (!/^[\w-]{10,}$/.test(String(id || ''))) return null;

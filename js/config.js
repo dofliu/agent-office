@@ -33,6 +33,8 @@ window.AGENT_OFFICE_CONFIG = {
   // 暱稱由老師指定（2026-11-04），每個帳號 × TEAM 各一個名字。
   // role（可省略）：主要工作，顯示在人物側欄；repo 是公開的，寫概括的說法。
   // ext: true（可省略）：其他 AI（ChatGPT、Gemini、Grok、Muse），由老師代貼回覆；keep: true：不受離開規則影響。
+  // hide: true（可省略）：直接不顯示，和超過 dismissDays 天沒消息的人一樣處理（辦公室、圓框、名單都看不到，派給他的指令標「不在辦公室」）；拿掉就恢復。
+  // 2026-12-06 三個 GPT Plus（阿雛、瘋狂鑽石、鹿丸）的 ChatGPT 連不上雲端資料夾，老師決定先不顯示。
   // 2026-12-02 老師註銷不再使用的帳號：阿翰（dof.liu｜DofLab）、小智與阿茂（ncutiae.liu）；之後派給他們的指令會標紅「不在名冊」。
   agents: [
     // ---- Claude：自己會寫雲端紀錄、每小時參加雲端會議 ----
@@ -51,13 +53,13 @@ window.AGENT_OFFICE_CONFIG = {
     // ---- 其他 AI（2026-12-03 加入）：沒辦法自己寫 Drive，由老師在看板「代貼」它們的回覆（docs/other-ai.md）----
     // ext: true = 其他 AI（沒有紀錄也會出現在辦公室、派給它的指令不算拖太久、側欄有代貼與設定指示）；TEAM 用平台名稱。
     { account: 'moredof@gmail.com',      team: 'GPT Pro',  nick: '自來也',    ext: true, keep: true, role: '各式疑難雜症、網站建立', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#0f766e' } },
-    { account: 'moredof@gmail.com',      team: 'GPT Plus', nick: '阿雛',     ext: true, keep: true, role: '離岸天候窗論文', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#10a37f' } },
+    { account: 'moredof@gmail.com',      team: 'GPT Plus', nick: '阿雛',     ext: true, keep: true, hide: true, role: '離岸天候窗論文', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#10a37f' } },
     { account: 'moredof@gmail.com',      team: 'Gemini',   nick: '水門',     ext: true, keep: true, role: '風機火災模擬系統、FVP 真實影片', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#4f6bed' } },
     { account: 'moredof@gmail.com',      team: 'Muse',     nick: '小雛',     ext: true, keep: true, role: 'Kaggle 競賽、個人事務追蹤', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#8b5cf6' } },
     { account: 'moredof@gmail.com',      team: 'Grok',     nick: '鳴人',     ext: true, keep: true, role: '風力機葉片損傷檢測（Colab 演算法開發驗證）', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#2b2d31' } },
-    { account: 'dofliu@gm.ncut.edu.tw',  team: 'GPT Plus', nick: '瘋狂鑽石',   ext: true, keep: true, role: '', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#10a37f' } },
+    { account: 'dofliu@gm.ncut.edu.tw',  team: 'GPT Plus', nick: '瘋狂鑽石',   ext: true, keep: true, hide: true, role: '', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#10a37f' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'Muse',     nick: '櫻商',     ext: true, keep: true, role: '數位商品管理、Gumroad 上架與檢視修正', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#8b5cf6' } },
     { account: 'dof.liu@gmail.com',      team: 'Gemini',   nick: '綱手',     ext: true, keep: true, role: '每日風機運維研究主題搜尋', look: { hair: '#3a2a20', style: 'ponytail', skin: '#e8c4a0', shirt: '#4f6bed' } },
-    { account: 'dof.liu@gmail.com',      team: 'GPT Plus', nick: '鹿丸',     ext: true, keep: true, role: '每天製作全球風能地圖（各洲、各國，多種風格），準備上架數位平台販售', look: { hair: '#3a2a20', style: 'ponytail', skin: '#e8c4a0', shirt: '#10a37f' } }
+    { account: 'dof.liu@gmail.com',      team: 'GPT Plus', nick: '鹿丸',     ext: true, keep: true, hide: true, role: '每天製作全球風能地圖（各洲、各國，多種風格），準備上架數位平台販售', look: { hair: '#3a2a20', style: 'ponytail', skin: '#e8c4a0', shirt: '#10a37f' } }
   ]
 };

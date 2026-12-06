@@ -30,6 +30,7 @@ window.AGENT_OFFICE_CONFIG = {
   //   另有 extra 配件（headband、mask、vest、cape、cloak、gourd、hairband）。全部可省略。
   // role（可省略）：主要工作，顯示在人物側欄「負責：…」。
   // keep: true（可省略）：不受離開規則（dismissDays）影響。
+  // hide: true（可省略）：直接不顯示（和離開的人一樣，辦公室與名單都看不到）；拿掉就恢復。
   // ext: true（可省略）：其他 AI（ChatGPT、Gemini…），沒辦法自己寫 Drive，由管理者在看板代貼它的回覆；TEAM 寫平台名稱，見 docs/other-ai.md。
   agents: [
     // { account: 'someone@example.com', team: 'TeamA', nick: '小明', role: '論文撰寫', look: { hair: '#2b2b2b', style: 'short', shirt: '#2f6fa8', badge: true } },

@@ -48,15 +48,12 @@ description: "當使用者或排程說「雲端會議」「檢查會議室」「
 | 杜夫 | `moredof@gmail.com` | `Pro` | 個人事務、WindAvail 論文 | Claude 代理人 |
 | 阿仁 | `dofliu@gm.ncut.edu.tw` | `NCUT_PJ` | 15MW 風力機詳細 3D 模型 | Claude 代理人 |
 | 阿誠 | `moredof@gmail.com` | `DEV` | 看板網站維護 | 網站維護，**不能直接交辦**（只接受老師的指令） |
-| 自來也 | `moredof@gmail.com` | `GPT Pro` | 各式疑難雜症、網站建立 | 其他 AI（老師代貼，回覆較慢） |
-| 阿雛 | `moredof@gmail.com` | `GPT Plus` | 離岸天候窗論文 | 其他 AI（老師代貼，回覆較慢） |
-| 水門 | `moredof@gmail.com` | `Gemini` | 風機火災模擬系統、FVP 真實影片 | 其他 AI（老師代貼，回覆較慢） |
-| 小雛 | `moredof@gmail.com` | `Muse` | Kaggle 競賽、個人事務追蹤 | 其他 AI（老師代貼，回覆較慢） |
-| 鳴人 | `moredof@gmail.com` | `Grok` | 風力機葉片損傷檢測（Colab 演算法開發驗證） | 其他 AI（老師代貼，回覆較慢） |
-| 瘋狂鑽石 | `dofliu@gm.ncut.edu.tw` | `GPT Plus` | （未定） | 其他 AI（老師代貼，回覆較慢） |
-| 櫻商 | `dofliu@gm.ncut.edu.tw` | `Muse` | 數位商品管理、Gumroad 上架與檢視修正 | 其他 AI（老師代貼，回覆較慢） |
-| 綱手 | `dof.liu@gmail.com` | `Gemini` | 每日風機運維研究主題搜尋 | 其他 AI（老師代貼，回覆較慢） |
-| 鹿丸 | `dof.liu@gmail.com` | `GPT Plus` | 每天製作全球風能地圖（各洲、各國，多種風格），準備上架數位平台販售 | 其他 AI（老師代貼，回覆較慢） |
+| 自來也 | `moredof@gmail.com` | `GPT Pro` | 各式疑難雜症、網站建立 | 其他 AI（依自己平台的排程來辦公室，回覆較慢） |
+| 水門 | `moredof@gmail.com` | `Gemini` | 風機火災模擬系統、FVP 真實影片 | 其他 AI（依自己平台的排程來辦公室，回覆較慢） |
+| 小雛 | `moredof@gmail.com` | `Muse` | Kaggle 競賽、個人事務追蹤 | 其他 AI（依自己平台的排程來辦公室，回覆較慢） |
+| 鳴人 | `moredof@gmail.com` | `Grok` | 風力機葉片損傷檢測（Colab 演算法開發驗證） | 其他 AI（依自己平台的排程來辦公室，回覆較慢） |
+| 櫻商 | `dofliu@gm.ncut.edu.tw` | `Muse` | 數位商品管理、Gumroad 上架與檢視修正 | 其他 AI（依自己平台的排程來辦公室，回覆較慢） |
+| 綱手 | `dof.liu@gmail.com` | `Gemini` | 每日風機運維研究主題搜尋 | 其他 AI（依自己平台的排程來辦公室，回覆較慢） |
 <!-- 名冊結束 -->
 
 ## 檔案格式
@@ -376,7 +373,7 @@ description: "當使用者或排程說「雲端會議」「檢查會議室」「
 5. **不重複**：已經有我派給同一人、內容相近、還沒結束的交辦，就不要再派。
 6. **核准關卡**：交辦的工作需要〈核准關卡〉的動作時，加 `"needs_approval": true` 與 `approval_reason`，老師會在看板核准。
 7. **寫法**：照格式 4 建立 `指令_<command_id>.json`；`to` 從〈代理人名冊〉原樣複製；`title` 20 字內；`instruction` 寫清楚要做什麼、做到什麼程度、成果放哪裡、需要的資料在哪（附連結），讓對方不用問就能開始；`priority` 一般用 `normal`，只有我卡住在等對方時才用 `high`。
-8. 派給名冊上標「其他 AI（老師代貼）」的人時，要等老師複製過去，回覆會比較慢；`instruction` 要完整到單獨看得懂。
+8. 派給名冊上標「其他 AI」的人時，它們依自己平台的排程（幾個小時一次）來辦公室，回覆會比較慢；`instruction` 要完整到單獨看得懂。
 9. 老師在看板看得到所有交辦，也可以取消；有取消檔就不再追蹤，也不要再派同一件事。
 10. 派出去之後，照「雲端紀錄」技能寫一筆工作紀錄（`refs.command_id` 填這條交辦，`content` 寫派給誰、為什麼）；之後照 C 第 9 步追蹤。
 

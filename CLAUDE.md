@@ -5,7 +5,7 @@
 ## 1. 這個專案在做什麼
 
 老師有 **10 個 Claude 代理人**（4 個 email × 不同 TEAM：9 個一般代理人＋網站維護代理人阿誠；2026-12-02 前是 13 個），各自在自己的帳號用排程工作；另有 **9 個其他 AI**（ChatGPT、Gemini、Grok、Muse，2026-12-03 加入，由老師在看板代貼，見 `docs/other-ai.md`）。代理人之間看不到彼此的對話，
-唯一的共同空間是老師 Google Drive 裡的三個資料夾。本 repo 是把這些資料夾的內容畫成「一間 3D 辦公室」（2.5D，格子公寓／劇場式兩種配置）的看板，
+唯一的共同空間是老師 Google Drive 裡的幾個資料夾（工作紀錄、會議室、指令，2026-12-13 起多了手冊）。本 repo 是把這些資料夾的內容畫成「一間 3D 辦公室」（2.5D，格子公寓／劇場式兩種配置）的看板，
 並提供管理功能（發起會議、老師發言、下指令、改 TEAM、刪紀錄）。
 
 網站：<https://dofliu.github.io/agent-office/>（GitHub Pages，從 `main` 根目錄部署）
@@ -57,6 +57,7 @@
 | 2026-12-06 | 對照雲端紀錄更新每個代理人的 `role`（黃謙＝六軸手臂＋AnyDocument，彭帥＝PLC_ST_AUTO＋每日 App 研究，IEAReviewer 不是工作項目；小弘、杜夫、雛田、小櫻、瑞弘補上實際在做的工作；小毅依老師說明只做風電運維每日深入研究：每天找一個產品實測並做成 Artifact；其他 AI 的鹿丸改為每天製作全球風能地圖，準備上架數位平台販售）。杜夫最近把 TEAM 寫成「個人Pro」被看板分成另一個人，TEAM 比對改成也去掉開頭的「個人」。發現小毅的紀錄只有主題沒有內容（那個帳號的雲端紀錄技能可能是舊版）。 |
 | 2026-12-06 | 老師同意**代理人平常直接互相交辦**（用我提的 4 條預設規則）：「雲端會議」技能加 D2（只派需要對方專長的工作、每人每天最多 3 件、不原封不動轉派也不派回去、不用老師核准、收到的人可以不做）、C 第 8～9 步（處理與追蹤交辦）與〈代理人名冊〉（`skills/update-roster.py` 從 `config.js` 產生）；指令檔多 `delegated`、`reason`、`parent_command`，`from` 是代理人物件。看板指令標「由 ○○ 直接交辦」、一天超過 3 件標紅。其他 AI 的側欄加「複製連線測試／全自動排程／半自動排程」（`config.js` 加 `folders`），讓它們用自己平台的排程定期來辦公室。**老師要重新上傳兩個技能**；Apps Script 不用改。 |
 | 2026-12-06 | 其他 AI 的排程連線測試：自來也、水門、小雛、鳴人、櫻商、綱手都寫得進雲端紀錄（可以用全自動排程；櫻商已經自己在跑）；三個 GPT Plus（阿雛、瘋狂鑽石、鹿丸）的 ChatGPT 連不上雲端資料夾，老師決定**直接不顯示**：`config.js` 加 `hide: true`（和離開的人一樣處理，資料不動，名冊也不列）。綱手用自己的 dof.liu 帳號寫入，檔案擁有者不是 moredof，Drive 只讓擁有者移到垃圾桶，所以 `Code.gs` 的 `trash`／`retag` 改成刪不掉就跳過、回傳 `skipped`，看板說明是哪個帳號建的。**老師要重新部署 Apps Script**；名冊少了三人，雲端會議技能有空再重新上傳。 |
+| 2026-12-13 | 老師在看板開會請代理人登記對老師的認識（`M202612121722d9xt`，結論核准後派小櫻修訂四份《老闆是誰》草稿），並要求比照真實公司加**人資**（新人培訓、在職教育、避免重複工作），也想把辦公室改成更專業的三層樓。我做了提案，老師決定：**小櫻兼任人資**；《老闆是誰（總覽）》《工作偏好與協作規則》的新版要老師核准，《研究與實績》《教學》人資整併後直接生效；外觀只留晨光、夜班；**先做人資機制，合併後再做三層樓辦公室**（要更細緻的辦公室、家具與建築模型）。這次做人資：Drive 新增 `雲端紀錄/手冊`（手冊版本、核准、回條、修訂提議、公告、自我介紹、重複判定、名冊）；`Code.gs` 讀手冊資料夾、每 10 分鐘產生 `今日簡報.md`（公告、手冊重點、誰還沒讀、名冊與分工、工作地圖、給人資）、算可能重複的工作，新增 6 個寫入動作；看板加「人資」頁（手冊與核准、已讀表、公告、可能重複、修訂提議），老師待辦多手冊待核准與可能重複，管理登入時把 `config.js` 名冊同步到 Drive；雲端會議技能每次先「開工」（讀簡報、讀手冊留回條、自我介紹、修訂提議）、人資整併手冊（E），名冊改從今日簡報讀（刪掉 `skills/update-roster.py`）；雲端紀錄技能加「開工檢查」與計畫紀錄。手冊內容只在 Drive，不進 repo。**老師要貼新版 Code.gs、部署新版本、執行 `setup()`、登入看板一次（同步名冊）、重新上傳兩個技能**；其他 AI 的設定指示與排程提示詞要重新複製。 |
 
 舊版 claude.ai Artifact（`https://claude.ai/artifact/6zV4j8gVgbfCRocGtMUxtk`，私人）**已由本 repo 取代**，不要再在那邊加功能。
 
@@ -67,9 +68,10 @@
   ├─「雲端紀錄」技能 → Drive/雲端紀錄/*.json           （工作紀錄）
   └─「雲端會議」技能 → Drive/雲端紀錄/會議室/*.json    （議程、發言、結論）
                      → Drive/雲端紀錄/指令/*.json      （指令、回報）
+                     → Drive/雲端紀錄/手冊/*.json      （手冊、回條、修訂提議、自我介紹；每次開工先讀 今日簡報.md）
                                 │
         apps-script/Code.gs（以 moredof@gmail.com 身分執行）
-          GET  → 三個資料夾彙整成一份 JSON（公開）
+          GET  → 四個資料夾彙整成一份 JSON（公開）；觸發器每 10 分鐘覆寫 今日簡報.md
           POST → 寫入，需 ADMIN_KEY
                                 │
 GitHub Pages：index.html
@@ -87,8 +89,10 @@ GitHub Pages：index.html
 | 雲端紀錄（工作紀錄，根） | `1tQdylp4A4dEwwrIg02F_rXz_YQMlh0P9` |
 | 雲端紀錄/會議室 | `1pnAenSepEr8SwEWr_nM6rozP-f73MJcp` |
 | 雲端紀錄/指令 | `1kkskSf6TDcHaAxDwv9M_ZDxgsBmYGMGm` |
+| 雲端紀錄/手冊（2026-12-13） | `16G75z9krEA9TwVYiOzzC9qpNQXC13dvZ` |
+| 雲端紀錄/手冊/今日簡報.md（檔案） | `1NYsKCA902TBi90lt31-1ot6_-mhttnKS` |
 
-這三個 ID 同時出現在 `apps-script/Code.gs` 與兩份技能裡，改動要三處一起改。
+這些 ID 同時出現在 `apps-script/Code.gs`（`FOLDERS`、`BRIEF_FILE`）、`js/config.js` 的 `folders` 與兩份技能裡（今日簡報另外在 `docs/maintainer.md`），改動要一起改。
 
 ### 代理人與 TEAM
 - email（2026-12-02 老師確認的現況）：
@@ -123,13 +127,22 @@ GitHub Pages：index.html
 | 專案狀態 | 指令 | `專案_<project_id>_status_<time>_<4碼>.json` | `type:"project_status", status(active/paused/done)`；只由看板建立，最新一筆為準，沒有就是進行中 |
 | 專案請求 | 指令 | `專案請求_<request_id>.json` | `type:"project_request", request_id(Q…), from, title, reason, goal, lead, members[], days`；代理人提出 |
 | 專案請求決定 | 指令 | `專案請求_<request_id>_decision_<time>_<4碼>.json` | `type:"project_decision", decision, project_id`；核准時同時建立專案 |
+| 手冊 | 手冊 | `手冊_<doc>_v<n>_<time>_<4碼>.json` | `type:"handbook", doc(boss/research/teaching/rules), title, version, body(Markdown 全文，第一節「## 重點」), changes[], merged[H…], declined[{id,reason}], by, time`；人資或老師（看板 `createHandbookVersion`）建立 |
+| 手冊核准 | 手冊 | `手冊_<doc>_v<n>_approval_<time>_<4碼>.json` | `type:"handbook_approval", doc, version, decision(approved/rejected), note`；只由看板建立，最新一筆為準 |
+| 手冊回條 | 手冊 | `手冊回條_<doc>_v<n>_<time>_<4碼>.json` | `type:"handbook_receipt", doc, version, by, time, note`；代理人讀完一版寫一份（其他 AI 由看板代貼） |
+| 手冊修訂提議 | 手冊 | `手冊修訂_<doc>_<time>_<4碼>.json` | `type:"handbook_proposal", proposal_id(H…), doc, from, time, kind(add/fix/remove), section, text, evidence, source(親口/工作推得)`；任何代理人提，人資整併 |
+| 公告 | 手冊 | `公告_<time>_<4碼>.json` | `type:"announcement", by(老師), time, text, days`；只由看板建立，撤下＝移到垃圾桶 |
+| 自我介紹 | 手冊 | `自我介紹_<time>_<4碼>.json` | `type:"intro", by, time, role, tools, note`；每人寫一次，最新的為準 |
+| 重複判定 | 手冊 | `重複判定_<time>_<4碼>.json` | `type:"dup_decision", a{account,team,topic}, b, decision(owner/not_dup), owner, note, command_id`；只由看板建立，指定負責人時同時派「交接：…」指令給另一位 |
+| 名冊 | 手冊 | `名冊_<time>_<4碼>.json` | `type:"roster", hash, hr{account,team}, dismiss_days, agents[{name,account,team,role,ext,keep,hide}]`；管理登入時看板自動同步 `config.js`（雜湊不同才寫） |
+| 今日簡報 | 手冊 | `今日簡報.md`（固定檔案 ID） | Markdown；`Code.gs` 產生，內容有變才覆寫（唯一會被覆寫的檔案），代理人只讀 |
 
 - 時間一律 `yyyymmddhhmmss`，**台北時間**。
-- `meeting_id` = `M`＋12 位時間＋4 碼；`command_id` = `C`＋14 位時間＋4 碼；`request_id` = `R`＋14 位時間＋4 碼；`project_id` = `P`＋14 位時間＋4 碼；專案請求的 `request_id` = `Q`＋14 位時間＋4 碼。
+- `meeting_id` = `M`＋12 位時間＋4 碼；`command_id` = `C`＋14 位時間＋4 碼；`request_id` = `R`＋14 位時間＋4 碼；`project_id` = `P`＋14 位時間＋4 碼；專案請求的 `request_id` = `Q`＋14 位時間＋4 碼；手冊修訂提議的 `proposal_id` = `H`＋14 位時間＋4 碼。
 - 議程、指令可帶 `project_id`；工作紀錄用 `refs.project_id`（舊紀錄的頂層 `project_id` 看板也認）。
 - **工作紀錄的階段**（2026-11-03 起）：`stage` = `in_progress`／`plan`／`draft`／`delivered`／`accepted`／`blocked`；`accepted` 只限老師或他人複核（`verified` = `teacher`／`peer`），代理人自報（`self`）最多 `delivered`，看板會把自報的 `accepted` 降成「已交付・自報」。舊紀錄沒有這些欄位時，`app.js` 的 `workFields()` 從 content 的「【類別｜階段】」與內文裡的 C／M／P 編號推回來。
 - 老師在看板發言時，`from` = `{"account":"teacher","team":"HUMAN","name":"劉老師"}`。
-- **只新增，不修改**：所有狀態變化都用新增檔案表達（Drive 連接器改不了檔案內容）。刪除＝移到 Drive 垃圾桶。
+- **只新增，不修改**：所有狀態變化都用新增檔案表達（Drive 連接器改不了檔案內容）。刪除＝移到 Drive 垃圾桶。唯一的例外是 `今日簡報.md`，由 Apps Script 覆寫。
 
 ## 5. 看板邏輯重點
 
@@ -150,7 +163,8 @@ GitHub Pages：index.html
 - **樓層與電梯**（2026-12-05，格子公寓）：導航格（`nav`）每層一份（`nav.levels`，key 是 `lvKey(fy)`），`snap`／`astar`／`navCells` 都帶 `fy`。人物有 `fy`（所在樓層）與 `gy`（平滑後的地面高度，`groundAt()`：場景有 `heightAt` 就用它，否則 `fy`）。`route(sx,sz,sfy,gx,gz,gfy,key)` 換樓層時先走到電梯門口（依人名雜湊錯開）、再插一個 `{elev: 起, to: 終}` 步驟，到站後 `stopAt()` 在新樓層算剩下的路。`floor.elev`（`y`、`goal`、`dir`、`state` idle／move／door、`riders`、`waiting`）由 `stepElevator(dt)` 推進：同方向順路先停、有空位才載、門開 1.4 秒；`rideAnim()` 播等電梯（面向電梯、抬頭）、走進去（0.9 秒到位子）、搭乘（面向南、高度跟著車廂）。沒有 `elevator` 的場景不受影響。
 - **交辦動畫**（2026-12-05）：`app.js` 的 `handoffsOf(m, shown)` 找最近 `HAND_HOURS`（24）小時、沒取消、派的人是代理人的指令（`senderOf()`：`from` 是代理人物件；字串含主持人 email；含「（老師核准）」就用那場會議議程的 `host`；老師直接下的不算），經 `update` 的 `opts.handoffs` 傳給 `office.js`。`queueHandoffs()` 把沒播過的排進佇列（localStorage `cloudlog.handoffs` 記住播過的；第一次打開最多補播最近 6 件），`stepHandoffs()` 一次只播一趟，同一個派的人一趟最多送 4 人：`deliver()` 讓他手拿黃色文件夾（`makePerson()` 的 `doc`）、走到收件人旁（`nearSpot()`，換樓層就坐電梯，走路速度 1.9）、頭上冒「交辦：標題」，到了面向對方，1.3 秒後對方說「收到！」並拿著文件夾 6 秒。點人物的選單有「重播：交辦給 ○○」／「重播：○○ 送來的交辦」，`window.cloudlogOffice.handoff()` 也可以觸發。只在畫面上播，不寫入雲端；公開精簡版沒有發送者，所以不播。
 - **直接交辦**（2026-12-06）：代理人依「雲端會議」技能 D2 直接建立指令（`from` 是代理人物件、`delegated:true`）。`model()` 把 `from` 是代理人的指令標 `c.by`，並依派的人＋台北日期算第幾件（`c.dayN`）；`cmdItem()` 顯示「由 ○○ 直接交辦（從指令 C… 拆出）：原因」，超過 `HAND_DAY_MAX`（3）件標紅。交辦動畫照常播（`senderOf()` 本來就認代理人物件）。
-- **其他 AI 的排程提示詞**（2026-12-06）：`extBox()` 在管理模式多三個按鈕：`schedTest()` 連線測試（只跑一次，讀指令資料夾、在雲端紀錄寫一個測試檔）、`schedFull()` 全自動（自己讀寫三個資料夾，含回報、發言、交辦、雲端紀錄的 JSON 格式與同事名冊 `rosterLines()`）、`schedHalf()` 半自動（只讀，回覆輸出 `ACK_FMT`／`SAY_FMT`／`REC_FMT` 給老師代貼）。資料夾 ID 來自 `config.js` 的 `folders`，沒填就不顯示。`window.cloudlogBridge.sched(kind, agent)` 可以直接產生文字。說明在 `docs/other-ai.md`。
+- **其他 AI 的排程提示詞**（2026-12-06）：`extBox()` 在管理模式多三個按鈕：`schedTest()` 連線測試（只跑一次，讀指令資料夾、在雲端紀錄寫一個測試檔）、`schedFull()` 全自動（自己讀寫資料夾，含回報、發言、交辦、雲端紀錄的 JSON 格式與備用的同事名冊 `rosterLines()`；2026-12-13 起多手冊資料夾與「0. 開工」）、`schedHalf()` 半自動（只讀，回覆輸出 `ACK_FMT`／`SAY_FMT`／`REC_FMT` 給老師代貼）。資料夾 ID 來自 `config.js` 的 `folders`，沒填就不顯示。`window.cloudlogBridge.sched(kind, agent)` 可以直接產生文字。說明在 `docs/other-ai.md`。
+- **人資**（2026-12-13）：`app.js` 的 `hbState()` 和 `Code.gs` 的 `handbookState_()` 用同一套規則算手冊狀態：老師寫的版本（`teacher`）直接生效；`boss`、`rules`（`HANDBOOK_DOCS` 的 `approval: true`）要老師 `approved`，沒核准是 `pending`；`research`、`teaching` 沒被退回就生效（`auto`）；比生效版舊的待核准版標 `superseded`。修訂提議看沒被退回、沒被取代的版本的 `merged`／`declined`（併進待核准版的標 `inPending`）。已讀用 `readOf()`（`ok` 讀過生效版、`old` 讀過舊版、`no` 沒讀），人物有 `a.reads`／`a.unread`／`a.intro`。`m.hr.on` = 不是公開版、而且 feed 有 `handbook_docs`（舊版 Apps Script 沒有，人資頁提示更新）。人資頁 `renderHrDrawer()`（統計列「人資」，`openHr()`）：列表（`hrListView()`：說明、打開今日簡報、公告 `annSection()`、手冊列、已讀表 `readSection()`、可能重複 `dupSection()`、修訂提議 `propSection()`）與手冊頁（`hbDocView()`：版本切換、核准／不核准／退回（要寫原因）、以這版為底寫新版 `hbEditor()`、Markdown 顯示 `mdView()`（只用 DOM 建元素，不用 innerHTML）、讀過名單）。舊版手冊的內文 Apps Script 不送（`trimmed`），頁面改給 Drive 連結。老師待辦多 `todo.handbook`（待核准的手冊新版）與 `todo.dups`，大螢幕的老師待辦頁也列。可能重複由 `Code.gs` 的 `dupsOf_()` 算好放在 `feed.dups`，看板判定後先在本機壓掉那一對（`dupDone`）。名冊同步 `syncRoster()`：管理登入、不是公開版時，`ROSTER_HASH`（名冊＋`hr`＋`dismissDays` 的 FNV 雜湊）和 feed 的 `roster_hash` 不同就寫一份（10 分鐘內最多一次），今日簡報的名冊用它。人物側欄 `hrBox()` 顯示讀了哪些手冊；其他 AI 有「複製手冊給 ○○」（`hbPrompt()`），代貼可以解析【手冊回條】（`createReceipt`），排程提示詞的 `startStep()` 是「0. 開工」。人資是誰寫在 `config.js` 的 `hr`。
 - **大螢幕**（`floor.big`，1024×576 canvas）：`bigPages()` 依序是看板頁（`drawKanban()`：每位代理人的狀態＋今日回傳工作排名）、進行中的會議（`drawLive()`：最多 2 場，最近三則發言）、結束會議的簡報（`slideDeck()`／`drawSlide()`）。每頁 `SLIDE_S`（8 秒），右下角圓點是第幾頁（`pageDots()`）。點大螢幕 → `screenMenu()`：`slideFreeze` 停住頁面，選單（`bigItems()`）可翻頁、打開會議紀錄或會議列表、打開規劃頁；簡報待裁示且已管理登入時可「核准執行」，經 `cloudlogBridge.approve()` 呼叫 `sendRuling()`。
 - **名牌**：只顯示狀態點＋暱稱（老師要求精簡），詳細資訊在側欄。2.5D 之後名牌固定像素大小，坐得近的人名牌會自動往上錯開（`declutter()`）。
 - **暱稱與外觀**：`config.js` 的 `agents` 以 email＋TEAM 對應暱稱（2026-11-04 老師指定：瑞弘、小弘、杜夫、小櫻、雛田、阿仁、黃謙、彭帥、小毅；阿翰、小智、阿茂 2026-12-02 註銷；同一帳號在各 TEAM 長相相同、只換制服顏色，不戴配件）和 3D 外觀 `look`（髮色、髮型、衣服、膚色、褲子、鞋子、眼睛、眉毛、眼鏡、識別證、身高；舊的 `extra` 配件仍支援）。萬一同名，會議與指令裡顯示「暱稱·TEAM」（`partyName()`／`partyTeam()`）；收件人不在 `agents` 名冊時標紅（`inRoster()`）。介面平常顯示暱稱，側欄標題下方仍顯示 email 與 TEAM。TEAM 比對會去掉開頭的 `TEAM `／`Personal `／`個人`（`Personal Pro`、`個人Pro` = `Pro`；分組用的 `teamKey` 與對暱稱的 `nickTeam` 都一樣，2026-12-06 起）。沒列到的組合顯示 email 的 @ 前段。`app.js` 的 `agentCfg()`／`partyName()` 處理會議與指令裡的名字；`office.js` 的 `dress()` 依 `look` 加頭髮與配件。新增代理人時記得在這裡補一列。人物造型（2026-11-29，A+B 卡通）：`makePerson()` 用 `MeshToonMaterial`（`TOON_RAMP` 三階明暗）、`addOutlines()` 加背面外殼描邊（`OUTLINE_T`，方塊用放大避免裂角，太小的五官不描），頭以舊尺寸建好再放大 `HEAD_S`（1.6）倍，臀部高 `HIP_Y`（0.36），坐下時身體抬到椅面高度。
@@ -165,8 +179,9 @@ GitHub Pages：index.html
 ## 6. Apps Script（`apps-script/Code.gs`）
 
 - **Repo 改了不會自動生效。** 老師要把整份貼到 script.google.com 的專案，再「部署 → 管理部署作業 → 編輯 → 新版本」，網址才不變。改完記得提醒老師。
-- GET：回傳三個資料夾裡最近 `FEED_DAYS`（30）天的 JSON。**索引**（2026-11-06）：讀過的內容存在 `雲端紀錄/_看板系統/看板索引.json`（也放 CacheService），讀取時索引超過 60 秒沒更新就用 `searchFiles('modifiedDate > …')` 只補新檔（`refreshIndex_()`／`currentIndex_()`），整份回應快取 60 秒。觸發器 `maintain` 每 10 分鐘補新檔、每小時完整比對一次（清掉刪除或搬走的檔案）；`archiveOld` 每天 3 點把整組（同一會議、指令、專案或請求；紀錄一筆一組）最後更新超過 `ARCHIVE_DAYS`（45）天的檔案搬到 `雲端紀錄/封存/年-月/<資料夾>`，只搬不刪。觸發器由編輯器執行 `setup()` 安裝（需要 `script.scriptapp` 權限，已寫在 `appsscript.json`）。建索引用 `LockService.getUserLock()`（`idxLock_()`），寫入用 `getScriptLock()`，兩者分開：2026-11-06 第一版共用同一把鎖，第一次建索引時看板下指令拿不到鎖而失敗（Failed to fetch）。讀取時最多只幫忙建 25 秒，拿不到鎖就用現有索引；建索引順序是會議、指令、工作紀錄。舊做法每次逐一打開所有檔案，2026-11-06 檔案約三千個時一次讀取超過 5 分鐘。
-- POST 動作：`read`（讀完整內容，讀取或管理密碼皆可，不鎖、不清快取）、`ping`、`createMeeting`（可帶 `project_id`）、`postMessage`（可帶 `as`：代貼其他 AI 的發言）、`createCommand`（可帶 `needs_approval`、`project_id`）、`createProject`、`setProjectStatus`、`decideProjectRequest`、`decideMinutes`（裁示結論：approved 照結論、amended 用老師修正的待辦派指令、rejected 要寫原因；主持人已派過指令或已裁示過的會拒絕）、`approveCommand`、`cancelCommand`、`createRecord`（代貼其他 AI 的工作紀錄：`as` 是那個 AI，階段最多 delivered、`verified: self`、編號與連結會檢查）、`createAck`（代貼指令回報，指令要存在）（取消指令：指令要存在、同一條只能取消一次）、`decideMeetingRequest`（核准時依請求建立議程，已處理過的請求會拒絕）、`trash`、`retag`。全部需要指令碼屬性 `ADMIN_KEY`，並用 LockService 串行，完成後清掉整份回應的快取。`trash` 與 `retag` 只接受三個資料夾內的檔案；Drive 只讓擁有者移到垃圾桶，別的 Google 帳號直接寫進來的檔案（例如綱手）刪不掉，兩者都跳過並回傳 `skipped`（`skipInfo_()`：id、檔名、擁有者），看板用 `skippedNote()` 說明（2026-12-06）。`retag` 先把原檔移到垃圾桶、成功才另存新檔，另存失敗就救回原檔，避免重複。
+- GET：回傳三個資料夾裡最近 `FEED_DAYS`（30）天的 JSON，加上手冊資料夾的全部檔案（不受 30 天限制；舊版手冊只送目錄，內文只留生效版、待核准版與最近兩版）與 `handbook_docs`、`dups`、`roster_hash`、`brief`（2026-12-13）。**索引**（2026-11-06）：讀過的內容存在 `雲端紀錄/_看板系統/看板索引.json`（也放 CacheService），讀取時索引超過 60 秒沒更新就用 `searchFiles('modifiedDate > …')` 只補新檔（`refreshIndex_()`／`currentIndex_()`），整份回應快取 60 秒。觸發器 `maintain` 每 10 分鐘補新檔、每小時完整比對一次（清掉刪除或搬走的檔案）；`archiveOld` 每天 3 點把整組（同一會議、指令、專案或請求；紀錄一筆一組）最後更新超過 `ARCHIVE_DAYS`（45）天的檔案搬到 `雲端紀錄/封存/年-月/<資料夾>`，只搬不刪。觸發器由編輯器執行 `setup()` 安裝（需要 `script.scriptapp` 權限，已寫在 `appsscript.json`）。建索引用 `LockService.getUserLock()`（`idxLock_()`），寫入用 `getScriptLock()`，兩者分開：2026-11-06 第一版共用同一把鎖，第一次建索引時看板下指令拿不到鎖而失敗（Failed to fetch）。讀取時最多只幫忙建 25 秒，拿不到鎖就用現有索引；建索引順序是會議、指令、工作紀錄。舊做法每次逐一打開所有檔案，2026-11-06 檔案約三千個時一次讀取超過 5 分鐘。
+- POST 動作：`read`（讀完整內容，讀取或管理密碼皆可，不鎖、不清快取）、`ping`、`createMeeting`（可帶 `project_id`）、`postMessage`（可帶 `as`：代貼其他 AI 的發言）、`createCommand`（可帶 `needs_approval`、`project_id`）、`createProject`、`setProjectStatus`、`decideProjectRequest`、`decideMinutes`（裁示結論：approved 照結論、amended 用老師修正的待辦派指令、rejected 要寫原因；主持人已派過指令或已裁示過的會拒絕）、`approveCommand`、`cancelCommand`、`createRecord`（代貼其他 AI 的工作紀錄：`as` 是那個 AI，階段最多 delivered、`verified: self`、編號與連結會檢查）、`createAck`（代貼指令回報，指令要存在）（取消指令：指令要存在、同一條只能取消一次）、`decideMeetingRequest`（核准時依請求建立議程，已處理過的請求會拒絕）、`trash`、`retag`，以及人資的 `decideHandbook`（doc、version、decision；不核准／退回要寫原因）、`createHandbookVersion`（老師寫新版：版號＝最大＋1，直接生效）、`postAnnouncement`（500 字內、1～60 天）、`decideDuplicate`（指定負責人時同時派「交接：主題」指令給另一位）、`syncRoster`（雜湊相同就不寫）、`createReceipt`（代貼其他 AI 的回條）；這六個與 `trash` 做完會馬上重寫今日簡報（`BRIEF_ACTIONS`）。全部需要指令碼屬性 `ADMIN_KEY`，並用 LockService 串行，完成後清掉整份回應的快取。`trash` 與 `retag` 只接受四個資料夾內的檔案；Drive 只讓擁有者移到垃圾桶，別的 Google 帳號直接寫進來的檔案（例如綱手）刪不掉，兩者都跳過並回傳 `skipped`（`skipInfo_()`：id、檔名、擁有者），看板用 `skippedNote()` 說明（2026-12-06）。`retag` 先把原檔移到垃圾桶、成功才另存新檔，另存失敗就救回原檔，避免重複。
+- **今日簡報**（2026-12-13）：`briefText_()` 產生 Markdown（公告、手冊與每份的「重點」（`keyPoints_()`：取標題以「重點」開頭那一節，最多 8 條）、還沒讀的人、名冊與分工、工作地圖（還沒結束的指令、最近 7 天各人自己開的工作、可能重複、老師指定的負責人）、給人資（每份手冊的下一版版號、等核准不要疊版、今天出過了、退回要處理、等整併的修訂提議與檔案 ID））。`writeBrief_()` 比對內容（不算更新時間那兩行）的 MD5，有變才 `setContent`；`maintain` 每 10 分鐘呼叫。`BRIEF_FILE` 沒填時在手冊資料夾找或建立（ID 記在指令碼屬性 `BRIEF_ID`）；`FOLDERS.handbook` 沒填時 `folderId_()` 在雲端紀錄底下找或建立（`HANDBOOK_ID`）。手冊資料夾不封存。`IDX_V` 改成 2：舊索引會做一次完整比對，把手冊資料夾加進來。`setup()` 會印出手冊資料夾與今日簡報的 ID。
 - 權限：`apps-script/appsscript.json` 固定 `oauthScopes` 為完整 Drive 權限，老師可貼到專案的 appsscript.json。2026-11-03 曾發生讀取正常、寫入出現「你沒有呼叫 DriveApp.Folder.createFile 的權限」（授權只拿到讀取）；處理方式是在編輯器執行 `authorize()`、授權時全部勾選，再部署新版本。
 - 部署設定：執行身分「我」（moredof@gmail.com）、存取權「所有人」，所以 Apps Script 網址任何人都叫得到。
 - **讀取密碼**（2026-11-03 老師選方案 C）：指令碼屬性有 `READ_KEY` 時，GET 只回 `publicFeed_()` 的公開精簡版（`public: true`）：email 換成 `hashAcc_()` 雜湊碼（`#`＋SHA-256 前 10 碼），紀錄主題換成「工作紀錄」、會議主題換成「會議」、指令標題換成「指令」，內容、發言、結論、回報說明、請求理由清空，紀錄檔名只留時間、其他檔名去掉 email。完整內容用 POST `{action:'read', key}`（`READ_KEY` 或 `ADMIN_KEY` 都可）。沒設 `READ_KEY` 時 GET 回完整內容。完整版與精簡版分開快取（`feed`、`feedp`）。看板：`app.js` 的 `fetchFeed()`；`hashReady` 先把 `config.js` 的 email 算成同樣的雜湊碼，`agentCfg()` 才對得回暱稱；讀取密碼存在 localStorage `agentoffice.readKey`，密碼錯就清掉、退回精簡版。代理人與老師仍不要在紀錄、會議、指令裡寫機密或帶分享金鑰的連結。
@@ -182,8 +197,9 @@ GitHub Pages：index.html
 - **結論裁示**（2026-11-03 加入）：議程 `review:true`（看板發起的會議與核准的會議請求預設都是）時，主持人寫結論但不派指令，等老師在看板按「核准執行／修正後核准／不通過」，由 `Code.gs` 的 `decideMinutes` 建指令；不通過時主持人依原因處理一次（例如提會議請求重新討論）。舊的、沒有 `review` 的會議照舊由主持人派指令。
 - **專案**（2026-11-03 加入）：代理人不能自己建專案，只能提專案請求（多人、跨數天的工作才提，條件同會議請求）。成員做專案的事時工作紀錄要帶 `project_id`；負責人追蹤專案指令，都完成但目標未達成就提會議請求；完成由老師按。「雲端紀錄」技能也加了可選的 `project_id`。
 - **會議請求**（2026-11-03 加入）：代理人只能提出請求、不能自己建議程；每人同時最多 1 個待決定的請求，同主題 7 天內被駁回不再提出。老師在看板「會議」頁或管理面板核准，`Code.gs` 才建議程。
-- **直接交辦**（2026-12-06 加入，D2）：工作需要別人專長或成果要交給別人接手時，代理人可以不開會直接派指令給〈代理人名冊〉上的人：每人每天最多 3 件、每次執行最多 1 件；收到的指令不能原封不動轉派（只能拆一小部分，填 `parent_command`），不能派回給派給自己的人；不派給阿誠；需要多人決定的事改提會議請求。老師的指令優先處理；收到交辦可以 `declined`。派的人每次執行追蹤自己派出去的指令（C 第 9 步）。名冊由 `python3 skills/update-roster.py` 從 `config.js` 產生（標 `hide: true` 的人不列），**名冊改了要重跑、重新打包上傳**。
-- **看板網站（本 repo）只有老師、維護者與網站維護代理人「阿誠」能改**：其他代理人只提方案或核對。阿誠（`moredof@gmail.com`｜TEAM `DEV`）是 Claude Code 雲端排程任務「阿誠網站維護」，每天約 14 點執行，只接受老師發的指令（`from` 為 `劉老師（看板）` 或 `會議 M…（老師核准）`、檔案擁有者 moredof），改完開 draft PR、寫回報，由老師合併；完整規則在 `docs/maintainer.md`。
+- **直接交辦**（2026-12-06 加入，D2）：工作需要別人專長或成果要交給別人接手時，代理人可以不開會直接派指令給今日簡報〈名冊與分工〉上的人：每人每天最多 3 件、每次執行最多 1 件；收到的指令不能原封不動轉派（只能拆一小部分，填 `parent_command`），不能派回給派給自己的人；不派給阿誠；需要多人決定的事改提會議請求。老師的指令優先處理；收到交辦可以 `declined`。派的人每次執行追蹤自己派出去的指令（C 第 9 步）。名冊 2026-12-13 起不寫在技能裡，改由今日簡報提供（看板同步 `config.js`，標 `hide: true` 的人列在「不在辦公室」）：名冊改了不用重新上傳技能；讀不到今日簡報的那次不直接交辦。
+- **開工與人資**（2026-12-13 加入）：「雲端會議」每次執行先做〈0. 開工〉：讀今日簡報 → 照公告與各手冊的「重點」做 → 〈還沒讀的人〉有自己就讀手冊（每次最多 2 份）並寫回條 → 沒寫過就寫自我介紹 → 有根據才提修訂提議（每次最多 1 則，標 `親口`／`工作推得`）。今日簡報〈手冊〉寫的人資（`config.js` 的 `hr`，目前小櫻）再做 E：依〈給人資〉整併修訂提議成新版（全文、第一節「## 重點」5～8 條、6000 字內、分長期特質與近況、保留來源標記、衝突標【待老師確認】、每份每天最多一版、要核准的手冊有待核准版時不疊版、不寫名冊也不決定誰負責）。「雲端紀錄」加〈開工檢查〉：開始自己發起、要好幾次排程的新工作前看工作地圖，要做就先寫一筆 `stage: plan`。代理人每次對話沒有記憶，所以手冊的重點每天放進簡報，讀過一次之後每次開工仍看得到。手冊是老師的工作資料，技能要求不要貼到公開的地方。
+- **看板網站（本 repo）只有老師、維護者與網站維護代理人「阿誠」能改**：其他代理人只提方案或核對。阿誠（`moredof@gmail.com`｜TEAM `DEV`）是 Claude Code 雲端排程任務「阿誠網站維護」，每天約 14 點執行，只接受老師發的指令（`from` 為 `劉老師（看板）` 或 `會議 M…（老師核准）`、檔案擁有者 moredof），改完開 draft PR、寫回報，由老師合併；每次也讀今日簡報（公告、手冊重點、要讀的手冊與回條），手冊內容不可寫進 repo；完整規則在 `docs/maintainer.md`。
 
 ## 8. 開發與測試
 
@@ -204,4 +220,6 @@ GitHub Pages：index.html
 - 有讀取密碼後，`js/config.js` 裡的 email 仍然公開在 repo 裡；要連這個也藏，得改成在 config 寫雜湊碼（尚未支援），見 `docs/privacy.md`。
 - 會議 `M202611030011skun` 的議程裡有一條帶 `sk=` 分享金鑰的舊 Artifact 網址，已提醒老師到 claude.ai 撤銷分享或刪除舊 Artifact。
 - 導覽影片（`promo/`）2026-11-04 依新暱稱與外觀重拍：3 分鐘介紹片（19 景）＋45 秒 Shorts，強調多帳號協作、代理人自己提案升級辦公室、和全世界的 AI 代理人一起工作。影片檔不放 repo。影片是舊辦公室的畫面；2026-12-01 辦公室整個重做，重拍要重寫 `promo/shots.js` 與 `promo/capture.js` 的房間座標與鏡頭。
+- 人資（2026-12-13）：手冊內容只存在 Drive「雲端紀錄/手冊」，**不要放進 repo 或測試檔**（repo 是公開的）。測試用的手冊內容一律是假的。四份《老闆是誰》草稿 v0.1 目前是雲端紀錄根目錄的 Google 文件，要由小櫻（老師下指令）整理成手冊 v1 的 JSON。重複偵測只比對主題字面（bigram），意思相近但用詞不同的抓不到，也可能誤判；最後由老師判定。
+- 三層樓辦公室（老師要更細緻的辦公室、家具與建築模型，外觀只留晨光、夜班）排在人資合併之後做；提案的概念圖在 claude.ai 的私人 Artifact。
 - 可以考慮的下一步：見 `roadmap.md`（影片發布、邀請其他帳號、電話亭線上會議等）。

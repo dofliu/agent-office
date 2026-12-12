@@ -20,7 +20,10 @@
 
 ## 阿誠每次執行的步驟
 
-1. 讀本 repo 的 `CLAUDE.md` 與本檔，照裡面的規則做。
+1. 讀本 repo 的 `CLAUDE.md` 與本檔，照裡面的規則做。再讀 Drive 的「今日簡報」（檔案 ID `1NYsKCA902TBi90lt31-1ot6_-mhttnKS`，用 `read_file_content`）：
+   〈公告〉與各手冊的「重點」照著做；〈還沒讀的人〉有阿誠（`moredof@gmail.com`｜`DEV`）時，讀列出的手冊（每次最多 2 份）並在手冊資料夾寫回條，
+   〈還沒寫自我介紹〉有阿誠時寫一份（格式見 `skills/cloud-meeting/SKILL.md` 格式 16、17）。
+   **手冊是老師的工作資料，不可以寫進 repo、commit、PR 或測試檔**（repo 是公開的）。
 2. 用 Google Drive 連接器找指令：`search_files`，query
    `parentId = '1kkskSf6TDcHaAxDwv9M_ZDxgsBmYGMGm' and fullText contains '"DEV"'`，翻完所有頁；
    讀取 `type` 為 `command`、`to.account` 為 `moredof@gmail.com`、`to.team` 為 `DEV` 的檔案。

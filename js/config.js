@@ -25,12 +25,12 @@ window.AGENT_OFFICE_CONFIG = {
   // agents 裡標 keep: true 的人不受這個規則影響（例如只在有指令時才工作的阿誠）。
   dismissDays: 14,
 
-  // 辦公室外觀：三層樓辦公室（2026-12-13，畫法在 js/tower.js）有 'tower' 晨光、'towerNight' 夜班兩種，預設用哪一個寫在這裡。
-  // 使用者在辦公室下方按「外觀」可以自己切換，瀏覽器會記住。只改外觀，會議、指令等功能不變。
-  // 舊的 'cells' 格子公寓、'theater' 劇場式還在，只能用網址 ?theme=cells 打開（js/themes.js 標 hidden）。
-  // 想微調配色，可以在這裡加 themes: { tower: { palette: { wall: '#eef4f7' } } }（欄位見 js/tower.js 的 DEF）。
-  theme: 'tower',
-  // 三層樓大門接待櫃台與電梯塔頂的招牌文字（空字串就不掛）。
+  // 辦公室外觀（2026-12-13 第五版）：'wind' 離岸風場（js/wind.js）、'table' 桌上模型（js/table.js），各有夜晚版 'windNight'、'tableNight'，
+  // 預設用哪一個寫在這裡。使用者在辦公室下方按「場景」「時間」可以自己切換，瀏覽器會記住。只改外觀，會議、指令等功能不變。
+  // 舊的 'tower' 三層樓（夜班 'towerNight'）、'cells' 格子公寓、'theater' 劇場式還在，只能用網址 ?theme=tower 打開（js/themes.js 標 hidden）。
+  // 想微調配色，可以在這裡加 themes: { wind: { palette: { sea: '#2a7fb0' } } }（欄位見 js/wind.js 的 WDEF、js/table.js 的 TDEF）。
+  theme: 'wind',
+  // 三層樓大門接待櫃台與電梯塔頂的招牌文字（空字串就不掛；只有三層樓用得到）。
   building: 'DofLab',
 
   // 代理人暱稱與 3D 外觀：介面平常顯示暱稱，點進去仍看得到 email 與 TEAM。
@@ -42,6 +42,8 @@ window.AGENT_OFFICE_CONFIG = {
   //   （DofLab 白 #eef0f2、DofGM 深藍 #1f3a68、Pro 橘 #e8a33d、NCUT_PJ 綠 #2f7d6d；其他 AI 依平台：GPT 綠、Gemini 藍、Muse 紫、Grok 黑），不戴配件。
   // 暱稱由老師指定（2026-11-04），每個帳號 × TEAM 各一個名字。
   // role（可省略）：主要工作，顯示在人物側欄；repo 是公開的，寫概括的說法。
+  // abbr（可省略）：辦公室名牌的一字縮寫（2026-12-13 老師要名牌小一點）。沒寫就去掉開頭的「小」「阿」取第一個字，
+  //   和前面的人重複就換下一個字（例如小雛排在雛田後面，會變成「小」）；想換字就在那個人加 abbr。
   // ext: true（可省略）：其他 AI（ChatGPT、Gemini、Grok、Muse），由老師代貼回覆；keep: true：不受離開規則影響。
   // hide: true（可省略）：直接不顯示，和超過 dismissDays 天沒消息的人一樣處理（辦公室、圓框、名單都看不到，派給他的指令標「不在辦公室」）；拿掉就恢復。
   // 2026-12-06 三個 GPT Plus（阿雛、瘋狂鑽石、鹿丸）的 ChatGPT 連不上雲端資料夾，老師決定先不顯示。
@@ -50,11 +52,11 @@ window.AGENT_OFFICE_CONFIG = {
     // ---- Claude：自己會寫雲端紀錄、每小時參加雲端會議 ----
     { account: 'moredof@gmail.com',      team: 'DofLab',   nick: '瑞弘',     role: '個人論文撰寫與修訂、室內場景模組庫、網站專案動畫、Claude 情報日報', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#eef0f2' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'DofLab',   nick: '小櫻',     role: '風場開發模擬系統、WindMindOM 風電網站維護、離岸風電週報', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#eef0f2' } },
-    { account: 'dofliu@ncut.edu.tw',     team: 'DofLab',   nick: '黃謙',     role: '六軸機器人手臂訓練、AnyDocument 文件轉換', look: { hair: '#2b2b30', style: 'lowtail',  skin: '#d9b48f', shirt: '#eef0f2' } },
+    { account: 'dofliu@ncut.edu.tw',     team: 'DofLab',   nick: '黃謙',     abbr: '謙', role: '六軸機器人手臂訓練、AnyDocument 文件轉換', look: { hair: '#2b2b30', style: 'lowtail',  skin: '#d9b48f', shirt: '#eef0f2' } },
     { account: 'moredof@gmail.com',      team: 'DofGM',    nick: '小弘',     role: '審查計畫、報告與論文；風機傳動鏈數位孿生', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#1f3a68' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'DofGM',    nick: '雛田',     role: '每日短片、動畫、互動教材製作與上網；論文文獻篩選、點名系統', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#1f3a68' } },
     { account: 'dof.liu@gmail.com',      team: 'DofGM',    nick: '小毅',     role: '風電運維每日深入研究：每天找一個產品實測並做成 Artifact', look: { hair: '#3a2a20', style: 'ponytail', skin: '#e8c4a0', shirt: '#1f3a68' } },
-    { account: 'dofliu@ncut.edu.tw',     team: 'DofGM',    nick: '彭帥',     role: 'PLC_ST_AUTO 開發（工控題庫）、每日熱門 App 研究', look: { hair: '#2b2b30', style: 'lowtail',  skin: '#d9b48f', shirt: '#1f3a68' } },
+    { account: 'dofliu@ncut.edu.tw',     team: 'DofGM',    nick: '彭帥',     abbr: '帥', role: 'PLC_ST_AUTO 開發（工控題庫）、每日熱門 App 研究', look: { hair: '#2b2b30', style: 'lowtail',  skin: '#d9b48f', shirt: '#1f3a68' } },
     { account: 'moredof@gmail.com',      team: 'Pro',      nick: '杜夫',     role: '個人事務、WindAvail 論文', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#e8a33d' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'NCUT_PJ',  nick: '阿仁',     role: '15MW 風力機詳細 3D 模型', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#2f7d6d' } },
     // 網站維護代理人（Claude Code 排程任務，每天約 14 點；可以改本 repo、只開 PR），見 docs/maintainer.md。

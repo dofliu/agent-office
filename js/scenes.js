@@ -1,8 +1,8 @@
-// 辦公室場景。2026-12-13 起預設是三層樓辦公室（js/tower.js，外觀晨光、夜班）；
-// 2026-12-05 的 1 號「劇場式」與 7 號「格子公寓」還留著（風格按鈕不再列出，網址加 ?theme=cells 或 ?theme=theater 才看得到）。
+// 辦公室場景。2026-12-13 起是開放式的兩個場景，可以切換：桌上模型（js/table.js）與離岸風場（js/wind.js），共用的家具在 js/kit.js。
+// 三層樓辦公室（js/tower.js）、2026-12-05 的 1 號「劇場式」與 7 號「格子公寓」還留著（按鈕不會切到，網址加 ?theme=tower、?theme=cells、?theme=theater 才看得到）。
 // 必要元件：辦公室（每人一個座位）、兩間會議室、一面大螢幕。全部用程式畫。
 // （2026-12-01 的綠意溫室、積木小島已拿掉，需要時從 Git 找回。）
-// 每個場景函式收 { count 代理人數, P 風格的 palette, portrait 直式畫面 }（三層樓另外收 people、teamOrder、night、brand，見 tower.js），
+// 每個場景函式收 { count 代理人數, P 風格的 palette, portrait 直式畫面 }（三層樓、桌上模型、離岸風場另外收 people、teamOrder、night，三層樓還有 brand），
 // 回傳 group 與位置資訊；人物、螢幕畫面、互動由 office.js 處理：
 //   desks  座位 [{x, z, rot, fy, g, deco}]（three 座標，x 東、z 南；rot = 人面向 -z 時為 0；fy 那層樓的地板高度；
 //          g 第幾組桌（同 TEAM 盡量坐同一組）；deco 跟著座位主人變的裝飾：tint [[材質, 和白色混合比例, 沒人時的顏色]]、
@@ -14,8 +14,14 @@
 //   可走範圍：單層用 walk(x, z) 與 blocks（走不過去的長方形）；多層用 levels [{y, walk, blocks}]
 //   heightAt(x, z) 地面高度（劇場的階梯、舞台）；elevator 電梯 {car, x, z, door:{x,z}, stops, slots}（格子公寓）
 //   bounds／outline 全景範圍、hs 全景要放進畫面的高度範圍（沒有就用風格的 view.hs）、tall 高樓（鏡頭的轉軸不移到地面）；tick(t) 每張畫面呼叫
+//   （2026-12-13 起，都可以不給）title 場景名稱、summary(n) 資訊列的說明（n = { offices, seats, meets, caps }）、
+//   piece 人物底下加棋子底座、courier { obj, spin(t), lift } 交辦時飛過去的東西（沒有就是人拿文件夾走過去）、
+//   todo 的 cards: true（老師待辦畫成桌上的指令卡，不是文件夾）、screen 的 tilt（大螢幕往後仰）；
+//   有好幾座島（離岸風場）時：islandAt(x, z) 在哪一座、docks 每座的碼頭、boatPath(a, b) 航道、makeBoat() 交通船（船頭朝 +z）、seaY、boatDeck、boatSpeed
 import * as THREE from 'three';
 import { tower } from './tower.js';
+import { table } from './table.js';
+import { wind } from './wind.js';
 
 const D2R = Math.PI / 180;
 function kit(G) {
@@ -238,4 +244,4 @@ function cells({ count, P, portrait }) {
 }
 cells.portrait = true;   // 直式、橫式畫面的配置不同（轉手機時重建）
 
-export const SCENES = { theater, cells, tower };
+export const SCENES = { theater, cells, tower, table, wind };

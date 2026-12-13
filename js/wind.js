@@ -5,7 +5,7 @@
 //   中間的變電站是會議甲板：北邊一面 LED 牆＝大螢幕（兩側的小螢幕是兩張會議桌的螢幕），前面是報告的位置，大會議桌 12 人、小會議桌 6 人；
 //   南邊的運維母船（SOV）載著老師的桌子（文件夾＝老師待辦）、人資・培訓、咖啡角，船頭是駕駛台與直升機甲板，舷梯（walk-to-work）接到變電站。
 //   換平台要坐交通船（CTV）：走到碼頭、下船、沿航道開過去、爬上對面的登船梯（office.js 的 startBoat／boatAnim）；交辦是無人機吊著黃色文件夾飛過去（courier）。
-// 收：{ P 配色, portrait 直式畫面, people:[{ team, label, ext, hr, color }], teamOrder, night 夜晚 }；回傳的欄位和 tower.js 一樣（見 scenes.js 開頭），另外有
+// 收：{ P 配色, portrait 直式畫面, people:[{ team, label, ext, hr, color }], teamOrder, night 夜晚 }；回傳的欄位見 scenes.js 開頭，另外有
 //   islandAt(x, z) 在哪一座島（'main' 或平台的 id）、docks 每座島的碼頭、boatPath(a, b) 航道、makeBoat() 交通船、seaY、boatDeck、heightAt(x, z) 甲板高度、
 //   courier { obj, spin(t), lift }、summary(數字) → 資訊列的說明。
 import * as THREE from 'three';
@@ -31,7 +31,7 @@ export function wind({ P: P0 = {}, portrait = false, people = [], teamOrder = []
   let seatN = 0;
   const floorText = (text, x, y, z, col, h = .44) => { const m = put(plate(text, h, null, col, 900), x, y + .02, z); m.rotation.x = -PI / 2; return m; };
 
-  // ---------- 誰坐哪一座平台（和三層樓一樣：兩人以上的 TEAM 自己一座，最多三座；一座最多 6 張桌子，多一張空位給新人） ----------
+  // ---------- 誰坐哪一座平台（兩人以上的 TEAM 自己一座，最多三座；一座最多 6 張桌子，多一張空位給新人） ----------
   const rank = k => { const i = teamOrder.indexOf(k); return i < 0 ? 99 : i; };
   const extP = people.filter(p => p.ext && !p.hr), staff = people.filter(p => !p.ext && !p.hr);
   const byTeam = new Map(); for (const p of staff) { if (!byTeam.has(p.team)) byTeam.set(p.team, []); byTeam.get(p.team).push(p); }
@@ -100,6 +100,11 @@ export function wind({ P: P0 = {}, portrait = false, people = [], teamOrder = []
   sparkTex.repeat.set(SEA / 7, SEA / 7);
   const spark = new THREE.Mesh(new THREE.PlaneGeometry(SEA, SEA), new THREE.MeshBasicMaterial({ map: sparkTex, transparent: true, opacity: NIGHT ? .22 : .5, depthWrite: false }));
   spark.rotation.x = -PI / 2; spark.position.set(cx0, .02, SZ); spark.renderOrder = 1; G.add(spark);
+  // 「地面」按鈕（office.js）：海面 → 淺色 → 白色。淺色、白色時拿掉波紋、閃光與浪花，只留平面（影子照樣看得到）
+  const seaM = sea.material, ground = { name: '海面', set: mode => { const plain = mode === 'light' || mode === 'white';
+    seaM.map = plain ? null : seaTex; seaM.color.set(mode === 'light' ? '#e3eaee' : '#ffffff'); seaM.roughness = plain ? .92 : .35;
+    seaM.emissive.set(plain ? seaM.color : '#000000'); seaM.emissiveIntensity = plain ? (NIGHT ? .08 : .2) : 1; seaM.needsUpdate = true;   // 補一點自發光，白色才不會被暖色陽光染成米灰
+    spark.visible = !plain; for (const f of foams) f.visible = !plain; } };
 
   // ---------- 風機平台：轉接段、圓形甲板、欄杆（碼頭那邊留缺口）、登船梯、救生圈、風機；甲板上每人一張辦公桌（桌下的地墊是坐的人的 TEAM 顏色） ----------
   for (const [i, p] of plats.entries()) {
@@ -329,7 +334,7 @@ export function wind({ P: P0 = {}, portrait = false, people = [], teamOrder = []
   if (rowP.length) patrol.push({ x: rowP[0].x, z: rooms.find(r => r.id === rowP[0].id).door.z, fy: 0 }, { x: rowP[rowP.length - 1].x, z: rooms.find(r => r.id === rowP[rowP.length - 1].id).door.z, fy: 0 });
   let t0 = 0;
   return {
-    group: G, desks, rooms, rest, stands, patrol, walls: [], train, boards, blocks, walk, heightAt, groupSize: 99,
+    group: G, desks, rooms, rest, stands, patrol, train, boards, blocks, walk, heightAt, ground,
     screen, todo, entry: { x: SX0 + 1.1, z: SVZ + .4, fy: 0 },
     bounds: [Math.min(...xs) - 1.5, Math.min(...zz) - 1.5, Math.max(...xs) + 1.5, Math.max(...zz) + 1.5], outline, hs: [0, top], title: '離岸風場',
     summary: n => `${n.offices} 座風機平台（${n.seats} 席） ＋ 變電站會議甲板（${n.caps} 人） ＋ 運維母船：老師、人資・培訓、咖啡角`,

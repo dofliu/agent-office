@@ -4,7 +4,7 @@
 //   其他 AI 坐「夥伴 AI」區；中間兩張圓會議桌（12 人、6 人）；南邊「人資・培訓」（人資的座位與培訓座位）和咖啡角；
 //   北邊盤子外靠著一台平板＝大螢幕，前面是報告台；老師的指令卡（一張＝一件老師待辦）放在平板旁邊的桌面上（office.js 的 todo cards）。
 // 人物底下是棋子的底座（piece），交辦是一張黃色指令卡從派的人飛到收的人（courier）。
-// 收：{ P 配色, portrait 直式畫面, people:[{ team, label, ext, hr, color }], teamOrder, night 夜晚 }；回傳的欄位和 tower.js 一樣（見 scenes.js 開頭），另外有
+// 收：{ P 配色, portrait 直式畫面, people:[{ team, label, ext, hr, color }], teamOrder, night 夜晚 }；回傳的欄位見 scenes.js 開頭，另外有
 //   piece、courier { obj, spin(t) }、summary(數字) → 資訊列的說明。
 import * as THREE from 'three';
 import { PI, rng, mix, Builder, DEF, kit } from './kit.js';
@@ -24,7 +24,7 @@ export function table({ P: P0 = {}, portrait = false, people = [], teamOrder = [
   const G = new THREE.Group(), B = new Builder();
   const { M, bx, rb, cy, sp, ic, cone, pad, tex, plate, put, blob, pool, mm, chair, deskUnit, sofa, sofaSeats, coffeeTable, shelf, smallPlant, mugAt, roundTable, turbine, rotors } = kit(G, B, C, NIGHT);
 
-  // ---------- 誰坐哪一區（和三層樓一樣：兩人以上的 TEAM 自己一區，最多兩區） ----------
+  // ---------- 誰坐哪一區（兩人以上的 TEAM 自己一區，最多兩區） ----------
   const rank = k => { const i = teamOrder.indexOf(k); return i < 0 ? 99 : i; };
   const extP = people.filter(p => p.ext && !p.hr), staff = people.filter(p => !p.ext && !p.hr);
   const byTeam = new Map(); for (const p of staff) { if (!byTeam.has(p.team)) byTeam.set(p.team, []); byTeam.get(p.team).push(p); }
@@ -220,9 +220,16 @@ export function table({ P: P0 = {}, portrait = false, people = [], teamOrder = [
   { const a = new THREE.Mesh(bx(.8, .04, 1.1), M('cardBack', C.card, { rough: .6 })), b2 = new THREE.Mesh(bx(.56, .01, .74), M('cardFace', '#fffaf0', { rough: .8, cast: false })); b2.position.y = .025; a.castShadow = true; cm.add(a, b2); cm.rotation.x = -.5; }
   B.build(G);
   const outline = [[bx0, 0, bz0], [bx1, 0, bz0], [bx0, 0, bz1], [bx1, 0, bz1], [sc.x - TW / 2, topP.y, topP.z], [sc.x + TW / 2, topP.y, topP.z]];
+  // 「地面」按鈕（office.js）：木桌面 → 淺色 → 白色。桌面拿掉木紋，盤子上的草地格一起變淺（淺色）或變白（白色，像建築白模）；
+  // TEAM 的區、會議桌、人資、咖啡角的格子顏色不變
+  const topM = top.material, grassM = [...new Set(C.grass)].map(c => [tm(c), c]);
+  const ground = { name: '桌面', set: mode => { const plain = mode === 'light' || mode === 'white';
+    topM.map = plain ? null : grainTex; topM.color.set(mode === 'light' ? '#ece6dc' : '#ffffff'); topM.roughness = plain ? .9 : .55; topM.needsUpdate = true;
+    for (const [m, c] of grassM) m.color.set(mode === 'white' ? '#f7f7f4' : mode === 'light' ? mix(c, '#ffffff', .6) : c);
+    for (const m of [topM, ...grassM.map(g => g[0])]) { m.emissive.set(plain ? m.color : '#000000'); m.emissiveIntensity = plain ? (NIGHT ? .06 : .16) : 1; } } };   // 補一點自發光，白色才不會被暖色燈光染成米色
   let t0 = 0;
   return {
-    group: G, desks, rooms, rest, stands, patrol, walls: [], train, boards, blocks, walk, groupSize: 99, piece: true,
+    group: G, desks, rooms, rest, stands, patrol, train, boards, blocks, walk, ground, piece: true,
     screen, todo: { x: cardX, y: -.5, z: cardZ, cards: true }, entry: { x: ent.x, z: ent.z, fy: 0 },
     bounds: [Math.min(bx0, sc.x - TW / 2) - 1, Math.min(tz, cardZ - 1.7) - 3, Math.max(bx1, cardX + 3.5) + 1, bz1 + 1], outline, hs: [-.5, topP.y], title: '桌上模型',
     summary: n => `${n.offices} 區座位（${n.seats} 席） ＋ ${n.meets} 張會議桌（${n.caps} 人） ＋ 人資・培訓 ＋ 咖啡角 ＋ 平板大螢幕`,

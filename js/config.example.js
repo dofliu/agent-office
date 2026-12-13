@@ -12,8 +12,8 @@ window.AGENT_OFFICE_CONFIG = {
   // 管理者登入看板時，名冊（agents）與人資會自動同步到雲端，今日簡報照它列名冊與人資。
   hr: { account: '', team: '' },
 
-  // 辦公室座位的 TEAM 順序：同一個 TEAM 坐同一組桌、依這個順序排；沒列到的 TEAM 排在後面。
-  // 三層樓：2F 的 TEAM 辦公室也依這個順序（最多 3 間，手機直式 2 間），其他人坐「專案室」。
+  // 辦公室的 TEAM 順序：兩人以上的 TEAM 依這個順序有自己的區（離岸風場前 3 個各一座風機平台、桌上模型前 2 個各一區），
+  // 其他人坐「專案・個人」；沒列到的 TEAM 排在後面。
   officeTeams: ['TeamA', 'TeamB'],
 
   // 3D 人物狀態：最新一筆工作（工作紀錄、指令回報或會議發言）在 activeHours 小時內 → 坐在座位工作，螢幕顯示那筆工作；
@@ -33,11 +33,9 @@ window.AGENT_OFFICE_CONFIG = {
   //     ext 代理人坐「夥伴 AI」區；中間兩張圓會議桌，南邊人資・培訓與咖啡角，北邊的平板是大螢幕，盤子旁的黃色指令卡＝老師待辦，
   //     交辦是一張指令卡飛過去。
   //   兩個都有夜晚版 'windNight'、'tableNight'。人資的座位在培訓區（hr 設定的人）。
-  // 舊的 'tower' 三層樓、'cells' 格子公寓、'theater' 劇場式只能用網址 ?theme=tower 打開。
+  // 辦公室下方的「地面」按鈕可以把海面／桌面換成淺色或白色，上方的按鈕列可以直接飛到某一區（使用者的瀏覽器會記住地面）。
   // 想微調配色，可以在這裡加 themes: { wind: { palette: { sea: '#2a7fb0' } } }（欄位見 js/wind.js 的 WDEF、js/table.js 的 TDEF）。
   theme: 'wind',
-  // （可省略）三層樓大門接待櫃台與電梯塔頂的招牌文字；空字串就不掛（只有三層樓用得到）。
-  building: '',
 
   // （可省略）代理人暱稱與 3D 外觀，以 email＋TEAM 對應；沒列到的顯示 email 的 @ 前段。
   // look：hair 髮色、style 髮型（short / spiky / long / ponytail / lowtail / twintail / bun）、shirt 衣服顏色、

@@ -1,17 +1,21 @@
-// 辦公室場景（2026-12-05 第三版）：老師從 8 種配置選了 1 號「劇場式」與 7 號「格子公寓」，兩個都做、可切換。
-// 必要元件照舊：一間辦公室（每人一個座位）、兩間會議室（大 10 人、小 6 人）、一面大螢幕。全部用程式畫。
+// 辦公室場景。2026-12-13 起預設是三層樓辦公室（js/tower.js，外觀晨光、夜班）；
+// 2026-12-05 的 1 號「劇場式」與 7 號「格子公寓」還留著（風格按鈕不再列出，網址加 ?theme=cells 或 ?theme=theater 才看得到）。
+// 必要元件：辦公室（每人一個座位）、兩間會議室、一面大螢幕。全部用程式畫。
 // （2026-12-01 的綠意溫室、積木小島已拿掉，需要時從 Git 找回。）
-// 每個場景函式收 { count 代理人數, P 風格的 palette, portrait 直式畫面 }，回傳 group 與位置資訊；人物、螢幕畫面、互動由 office.js 處理：
+// 每個場景函式收 { count 代理人數, P 風格的 palette, portrait 直式畫面 }（三層樓另外收 people、teamOrder、night、brand，見 tower.js），
+// 回傳 group 與位置資訊；人物、螢幕畫面、互動由 office.js 處理：
 //   desks  座位 [{x, z, rot, fy, g, deco}]（three 座標，x 東、z 南；rot = 人面向 -z 時為 0；fy 那層樓的地板高度；
 //          g 第幾組桌（同 TEAM 盡量坐同一組）；deco 跟著座位主人變的裝飾：tint [[材質, 和白色混合比例, 沒人時的顏色]]、
 //          empty 沒人時才顯示的「空位」牌、lamp 主人工作中才亮的燈、glow 燈下的光暈）
 //   rooms  [{ id, kind:'office'|'meet', label, cap, seats, door:{x,z,fy}, area:[x0,z0,x1,z1], ys:[這間房間在哪幾層的地板高度] }]
+//          （三層樓另有 who 誰坐這間、kind 'train'／'lobby'／'boss'；座位標 desk: true 的是辦公桌）
 //   screen 大螢幕畫面的位置 {x, y, z, rot, w, h}；stands 站在螢幕前報告的位置
 //   rest   休息去處 [{x, z, rot, sit, y, fy, use}]；patrol 巡一圈的路線點；walls 鏡頭轉到哪邊就壓低的牆 [{obj, nx, nz}]
 //   可走範圍：單層用 walk(x, z) 與 blocks（走不過去的長方形）；多層用 levels [{y, walk, blocks}]
 //   heightAt(x, z) 地面高度（劇場的階梯、舞台）；elevator 電梯 {car, x, z, door:{x,z}, stops, slots}（格子公寓）
 //   bounds／outline 全景範圍、hs 全景要放進畫面的高度範圍（沒有就用風格的 view.hs）、tall 高樓（鏡頭的轉軸不移到地面）；tick(t) 每張畫面呼叫
 import * as THREE from 'three';
+import { tower } from './tower.js';
 
 const D2R = Math.PI / 180;
 function kit(G) {
@@ -234,4 +238,4 @@ function cells({ count, P, portrait }) {
 }
 cells.portrait = true;   // 直式、橫式畫面的配置不同（轉手機時重建）
 
-export const SCENES = { theater, cells };
+export const SCENES = { theater, cells, tower };

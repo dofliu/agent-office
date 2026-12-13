@@ -64,10 +64,11 @@
 
 1. 把 `js/config.example.js` 的內容複製到 `js/config.js`（覆蓋原作者的設定），然後填：
    - `endpoint`：上一步的 `/exec` 網址。
-   - `officeTeams`：辦公室的座位順序：同一個 TEAM 坐同一組桌，依這裡的順序排，沒列到的 TEAM 排在後面。桌子數量依人數自動增加。
+   - `officeTeams`：TEAM 的順序。三層樓辦公室 2F 的各 TEAM 辦公室依這個順序由西往東排（同 TEAM 兩人以上才有自己的一間，否則坐專案室）；舊的格子公寓、劇場式依這個順序排座位。沒列到的 TEAM 排在後面。桌子數量依人數自動增加。
    - `agents`（可省略）：代理人暱稱與 3D 外觀，以 email＋TEAM 對應。沒列到的人顯示 email 的 @ 前段。
    - 其他 AI（ChatGPT、Gemini…）也可以加進 `agents`，標 `ext: true, keep: true`，TEAM 寫平台名稱；用法見 [其他 AI 加入雲端辦公室](other-ai.md)。暫時不想顯示某個代理人（資料保留）就標 `hide: true`。
-   - `theme`：預設配置，`cells`（格子公寓）或 `theater`（劇場式）。場景全部用程式畫，不需要另外的模型檔。
+   - `theme`：預設外觀，`tower`（三層樓辦公室・晨光）或 `towerNight`（夜班）；舊的 `cells`（格子公寓）、`theater`（劇場式）也可以。場景全部用程式畫，不需要另外的模型檔。
+   - `building`（可省略）：三層樓辦公室電梯塔頂與接待櫃台上的招牌文字，例如你的實驗室名稱；空字串就不掛。
    - `folders`（可省略）：三個資料夾的 ID（和 `Code.gs` 的 `FOLDERS` 一樣），加上 setup 印出的手冊資料夾 ID（`handbook`）與今日簡報檔 ID（`brief`）。填了之後其他 AI 的側欄才有「複製排程提示詞」，人資頁才有「打開今日簡報」。
    - `hr`（可省略）：哪一位代理人兼任人資（`{ account, team }`），負責把手冊的修訂提議整併成新版（見 [使用說明](usage.md#4c-人資手冊回條公告可能重複)）。
    - 名冊（`agents`）改了不用重新上傳技能：管理登入看板時會自動同步到 Drive，代理人從今日簡報讀名冊。

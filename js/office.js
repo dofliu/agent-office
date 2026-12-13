@@ -1,9 +1,10 @@
 // Office view, drawn by js/scenes.js. Since 2026-12-13 (v5) there are two open scenes, each with day and night:
 // 離岸風場 (js/wind.js: turbine platforms by TEAM, substation meeting deck, SOV mother ship; people cross by crew boat) and
-// 桌上模型 (js/table.js: a hex-tile board model on a desk). The three-floor office (js/tower.js) and the 2026-12-05 layouts
-// (劇場式 theater; 格子公寓 cells) are still there but only reachable with ?theme=.
+// 桌上模型 (js/table.js: a hex-tile board model on a desk). The older layouts (三層樓, 格子公寓, 劇場式) were removed
+// on 2026-12-13 (find them in Git if ever needed). 「地面」 switches the ground (scene's own / light / white);
+// the room bar above the view flies the camera to a room.
 // Agents are Q-style people who act out their latest record; work one agent hands to another is carried over
-// (on foot, by elevator or boat, or by the scene's courier drone).
+// (on foot or by boat, or by the scene's courier drone / card).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SCENES } from './scenes.js';
@@ -12,6 +13,7 @@ const CFG = window.AGENT_OFFICE_CONFIG || {};
 // TEAM order for seating: teammates sit next to each other, in this order; everyone else after them.
 const TEAM_ORDER = (CFG.officeTeams || ['DofLab', 'DofGM', 'NCUT_PJ']).map(t => String(t).replace(/^(?:(?:team|personal)\s+|個人\s*)/i, '').trim().toLowerCase());
 const box = document.getElementById('office'), info = document.getElementById('oInfo'), legend = document.getElementById('oLegend');
+const topBar = document.getElementById('oTop') || info, roomBar = document.getElementById('oRooms');   // 上面的資訊列＋跳到各區的按鈕列
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const B2T = p => new THREE.Vector3(p[0], p[2] || 0, -p[1]);   // scene coords (x east, y north) -> three
 const MIN = 60e3, HOUR = 3600e3, CELL = .25;
@@ -42,15 +44,19 @@ const THEMES = { ...(window.AGENT_OFFICE_THEMES || {}) };
 for (const k in (CFG.themes || {})) THEMES[k] = THEMES[k] ? mergeTheme(THEMES[k], CFG.themes[k]) : CFG.themes[k];   // config.js 可以加風格或只改幾個欄位
 const THEME_BASE = window.AGENT_OFFICE_THEME_BASE || {};
 const THEME_NAMES = Object.keys(THEMES).filter(k => SCENES[THEMES[k].scene]);
-const THEME_LIST = THEME_NAMES.filter(k => !THEMES[k].hidden);   // 「外觀」按鈕輪流切換的（hidden 的舊配置只能用網址 ?theme= 打開）
+const THEME_LIST = THEME_NAMES.filter(k => !THEMES[k].hidden);   // 「場景」按鈕輪流切換的（config.js 自己加的 hidden 外觀只能用網址 ?theme= 打開）
 let themeName = THEME_LIST[0] || THEME_NAMES[0];
-// 記住的外觀存在 cloudlog.look（舊的 cloudlog.theme 是格子公寓、劇場式，不再採用）；hidden 的外觀（三層樓等）不記也不採用，
-// 所以以前選過三層樓的瀏覽器會改看 config.js 的預設，網址 ?theme=tower 仍然打得開
+// 記住的外觀存在 cloudlog.look（舊的 cloudlog.theme 不再採用）；hidden 的外觀不記也不採用。
+// 2026-12-13 拿掉的舊配置（tower、cells、theater…）網址或瀏覽器記住的都改看 config.js 的預設
 try { const q = /[?&]theme=([\w-]+)/.exec(location.search), s = localStorage.getItem('cloudlog.look'); themeName = (q && q[1]) || (THEME_LIST.includes(s) ? s : '') || CFG.theme || themeName; } catch { themeName = CFG.theme || themeName; }
-if (!THEME_NAMES.includes(themeName)) themeName = THEME_NAMES.includes(CFG.theme) ? CFG.theme : THEME_LIST[0] || THEME_NAMES[0];   // 舊的風格名稱（default、night…）已取消
+if (!THEME_NAMES.includes(themeName)) themeName = THEME_NAMES.includes(CFG.theme) ? CFG.theme : THEME_LIST[0] || THEME_NAMES[0];   // 舊的風格名稱（default、night、tower…）已取消
 let T = mergeTheme(THEME_BASE, THEMES[themeName] || {}), U = T.ui;   // T = 目前的風格，U = 螢幕畫面的配色
 try { const v = localStorage.getItem('cloudlog.names'); nameMode = v === '0' ? 'off' : NAME_MODES.includes(v) ? v : 'abbr'; } catch {}
 showNames = nameMode !== 'off';
+// 地面（2026-12-13 老師要可以直接換成白色或淺色）：scene 場景原本的（海面、木桌面）、light 淺色、white 白色；存在 cloudlog.ground
+const GROUND_MODES = ['scene', 'light', 'white'], GROUND_TEXT = { light: '淺色', white: '白色' };
+let groundMode = 'scene';
+try { const v = localStorage.getItem('cloudlog.ground'); if (GROUND_MODES.includes(v)) groundMode = v; } catch {}
 const teamKey = t => String(t || '').replace(/^(?:(?:team|personal)\s+|個人\s*)/i, '').trim().toLowerCase() || '—';   // 和 app.js 的 teamKey 一樣
 
 // How recent the agent's newest work is (a record, a report on a command or a meeting message; see app.js `act`):
@@ -60,7 +66,7 @@ const NOW_WIN = 45 * MIN;   // only very recent work sends people to the studio,
 const actOf = g => g.act || g.latest;
 const ACK_ZH = { received: '已收到', in_progress: '進行中', awaiting_approval: '待核准', done: '完成', declined: '不做', blocked: '卡住' };
 const hhmm = ts => new Date(ts).toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false });
-// 培訓：最新的動作是讀手冊寫回條或寫自我介紹（app.js 的 trainAt），45 分鐘內 → 到培訓教室（沒有培訓教室的場景就在座位上讀）
+// 培訓：最新的動作是讀手冊寫回條或寫自我介紹（app.js 的 trainAt），45 分鐘內 → 到人資・培訓（坐滿了就在座位上讀）
 const training = g => !!g.trainAt && Date.now() - g.trainAt < NOW_WIN && g.trainAt > Math.max(actOf(g).ts || 0, g.meetMsg ? g.meetMsg.ts || 0 : 0);
 function classify(g) {
   if (training(g)) return 'train';
@@ -102,7 +108,7 @@ controls.enableDamping = true; controls.screenSpacePanning = false; controls.zoo
 controls.minPolarAngle = Math.PI / 2 - 1.2; controls.maxPolarAngle = Math.PI / 2 - .3; controls.minZoom = .3; controls.maxZoom = 40;
 controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
 controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
-let userMoved = false, fly = null, viewAz = null; controls.addEventListener('start', () => { userMoved = true; fly = null; });
+let userMoved = false, fly = null, viewAz = null; controls.addEventListener('start', () => { userMoved = true; fly = null; markRoom(''); });   // 自己拖動畫面：按鈕列不標哪一區
 const viewDir = (az, el) => new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
 function camAngles() { const o = camera.position.clone().sub(controls.target); return { az: Math.atan2(o.x, o.z), el: Math.asin(Math.min(1, o.y / o.length())) }; }
 const hemi = new THREE.HemisphereLight(0xffffff, 0x667788, 1.1); scene.add(hemi);
@@ -117,7 +123,17 @@ function applyTheme() {
   U = T.ui; const l = T.light; hemi.color.set(l.sky); hemi.groundColor.set(l.floor); hemi.intensity = l.ambient; sun.color.set(l.sun); sun.intensity = l.sunPower;
   if (scene.background && scene.background.isTexture) scene.background.dispose();
   scene.background = Array.isArray(T.sky) ? skyTex(T.sky) : new THREE.Color(T.bg); box.style.background = Array.isArray(T.sky) ? `linear-gradient(${T.sky.join(',')})` : T.bg;
-  controls.maxPolarAngle = Math.PI / 2 - (T.view.elMin != null ? T.view.elMin : .3);   // 格子公寓可以壓得很低（從正面看）
+  controls.maxPolarAngle = Math.PI / 2 - (T.view.elMin != null ? T.view.elMin : .3);   // 使用者能把鏡頭壓多低
+}
+// 地面：場景回傳 ground { name, set(mode) }（離岸風場的海面、桌上模型的桌面）；淺色、白色時背景（天空、桌子外面）也跟著換成同一色系，
+// 白天、夜晚都一樣（夜晚的淺色是比較暗的灰，免得整片發亮）
+const GROUND_BG = { light: ['#eef2f4', '#3a4450'], white: ['#ffffff', '#4a525c'] };
+function applyGround() {
+  const g = floor && floor.env.ground; if (g && g.set) g.set(groundMode);
+  if (groundMode === 'scene' || !g) { applyTheme(); return; }
+  const c = GROUND_BG[groundMode][T.night ? 1 : 0];
+  if (scene.background && scene.background.isTexture) scene.background.dispose();
+  scene.background = new THREE.Color(c); box.style.background = c;
 }
 function setTheme(name) {
   if (!THEME_NAMES.includes(name)) name = THEME_NAMES[0];
@@ -132,7 +148,8 @@ let lastMeetings = [], lastProjects = [], lastTodo = null, lastHr = null;   // l
 let meetAssign = new Map();   // meeting_id -> meeting room
 let floor = null;             // current built scene
 let layoutSig = '', lastPortrait = null;
-// 可走的格子：每層樓一組（key = 那層地板的高度，以公分計）；單層的場景只有 0 這一層
+let roomSig = '', roomOn = 'all';   // 跳到各區的按鈕列：上次畫的內容、目前標起來的那一區
+// 可走的格子：每個地板高度一組（key = 地板高度，以公分計）；目前兩個場景都只有 0 這一層
 const lvKey = fy => Math.round((fy || 0) * 100);
 const nav = { levels: new Map(), set: fy => { const k = lvKey(fy); if (!nav.levels.has(k)) nav.levels.set(k, new Set()); return nav.levels.get(k); },
   free: (x, z, fy) => nav.set(fy).has(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) };
@@ -141,15 +158,15 @@ function resize() {
   const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return;
   renderer.setSize(w, h, false); aspect = w / h;
   camera.left = -VIEW_H * aspect / 2; camera.right = VIEW_H * aspect / 2; camera.top = VIEW_H / 2; camera.bottom = -VIEW_H / 2; camera.updateProjectionMatrix();
-  if (floor && SCENES[T.scene].portrait && (aspect < 1) !== floor.portrait) { layoutSig = ''; relabelAll(); return; }   // 格子公寓：直式、橫式的樓不一樣
+  if (floor && SCENES[T.scene].portrait && (aspect < 1) !== floor.portrait) { layoutSig = ''; relabelAll(); return; }   // 直式、橫式的配置不一樣
   if (floor && (!userMoved || (aspect < 1) !== lastPortrait)) fit();
 }
 new ResizeObserver(resize).observe(box);
 const pxWorld = () => VIEW_H / camera.zoom / Math.max(1, box.clientHeight);   // 一個螢幕像素是幾公尺（名牌、泡泡固定大小用）
 
 // 一塊範圍（three 座標 x0,z0,x1,z1）在某個方向看過去，要放在畫面正中央時的目標點與 zoom
-function frameBox(area, az, el, pad = 1, hs = [0, 1.6], inset = [0, 0], py = .3) {   // py = 鏡頭轉軸移到的高度（null = 不移，高樓用）
-  // area = [x0,z0,x1,z1]、外框點 [[x,z]…]（乘上 hs 這些高度）或立體的點 [[x,y,z]…]（三層樓）；inset = 上下被浮動列蓋住的像素
+function frameBox(area, az, el, pad = 1, hs = [0, 1.6], inset = [0, 0], py = .3) {   // py = 鏡頭轉軸移到的高度（null = 不移）
+  // area = [x0,z0,x1,z1]、外框點 [[x,z]…]（乘上 hs 這些高度）或立體的點 [[x,y,z]…]；inset = 上下被浮動列蓋住的像素
   const dir = viewDir(az, el), right = new THREE.Vector3(Math.cos(az), 0, -Math.sin(az)), up = new THREE.Vector3().crossVectors(dir, right);
   const pts = (Array.isArray(area[0]) ? area : [[area[0], area[1]], [area[2], area[1]], [area[0], area[3]], [area[2], area[3]]])
     .flatMap(p => p.length === 3 ? [p] : hs.map(h => [p[0], h, p[1]]));
@@ -165,25 +182,17 @@ function frameBox(area, az, el, pad = 1, hs = [0, 1.6], inset = [0, 0], py = .3)
   t.addScaledVector(up, -(inset[1] - inset[0]) / 2 / h * VIEW_H / zoom);   // 空出上面的資訊列與下面的圖例（下面蓋得多，畫面就往上移）
   return { t, zoom, az, el };
 }
-const overlays = () => { const b = box.getBoundingClientRect(), i = info.getBoundingClientRect(), l = legend.getBoundingClientRect();
+const overlays = () => { const b = box.getBoundingClientRect(), i = topBar.getBoundingClientRect(), l = legend.getBoundingClientRect();   // 上面：資訊列＋房間按鈕列
   return [i.height ? Math.max(0, i.bottom - b.top) + 4 : 0, l.height ? Math.max(0, b.bottom - l.top) + 4 : 0]; };
 const viewOf = () => { const v = T.view; return { az: viewAz != null ? viewAz : (aspect < 1 ? 0 : v.az), el: aspect < 1 ? (v.elP != null ? v.elP : Math.max(v.el, .9)) : v.el }; };
 let fitInset = '';   // 上一次 fit 時資訊列與圖例佔的高度（圖例換行變高時重新 fit）
 function fit(animate = false) {   // the whole scene in view; animate = fly there (重設視角, 回到全景)
   lastPortrait = aspect < 1; fitInset = overlays().join();
-  const v = viewOf(), f = frameBox(floor.env.outline || floor.bounds, v.az, v.el, 1.02, floor.env.hs || T.view.hs || [0, 2], overlays(), floor.env.tall ? null : .3);
+  const v = viewOf(), f = frameBox(floor.env.outline || floor.bounds, v.az, v.el, 1.02, floor.env.hs || T.view.hs || [0, 2], overlays());
   controls.minZoom = f.zoom * .6;
   if (animate) flyTo(f.t, f.az, f.el, f.zoom);
   else { fly = null; setCam(f.t, f.az, f.el, f.zoom); }
-  userMoved = false; placeTags(f);
-}
-// 樓層牌：全景時畫面左邊放得下，就掛在大樓西側外面；放不下（畫面比較窄）就改貼在大樓裡面的西端
-function placeTags(f) {
-  if (!floor || !floor.tags || !floor.tags.length) return;
-  const right = new THREE.Vector3(Math.cos(f.az), 0, -Math.sin(f.az)), ppm = f.zoom * Math.max(1, box.clientHeight) / VIEW_H, k = aspect < 1 ? .4 : .48;
-  for (const s of floor.tags) { const L = s.userData.label; if (L.xIn == null) continue;
-    const out = box.clientWidth / 2 + new THREE.Vector3(L.x, L.y, L.z).sub(f.t).dot(right) * ppm - s.userData.px[0] * k >= 8;
-    s.position.set(out ? L.x : L.xIn, out ? L.y : L.yIn ?? L.y, out ? L.z : L.zIn ?? L.z); s.center.x = out ? (L.ax ?? 1) : (L.axIn ?? 0); }
+  userMoved = false; markRoom('all');
 }
 function setCam(t, az, el, zoom) {
   controls.target.copy(t); camera.position.copy(t).addScaledVector(viewDir(az, el), CAM_D);
@@ -223,16 +232,6 @@ function astar(sx, sz, gx, gz, fy = 0) {
   const out = [pts[0]]; let a = 0; while (a < pts.length - 1) { let b = pts.length - 1; while (b > a + 1 && !los(pts[a], pts[b])) b--; out.push(pts[b]); a = b; }
   out.push([gx, gz]);
   return out;
-}
-
-// 牆：場景標出來的牆（朝外方向 nx, nz），鏡頭轉到哪一邊，朝向鏡頭的牆就壓低，看得到裡面
-let cutSig = null;
-const CUT = .18;
-function cutaway() {
-  if (!floor || !floor.walls.length) return;
-  const { az } = camAngles(), k = Math.round(az * 30); if (k === cutSig) return; cutSig = k;
-  const vx = Math.sin(az), vz = Math.cos(az);
-  for (const w of floor.walls) w.obj.scale.y = w.base * (w.nx * vx + w.nz * vz > (w.cut != null ? w.cut : .3) ? CUT : 1);   // cut：鏡頭偏多少就壓低（預設 0.3）
 }
 
 // ---------- screens ----------
@@ -475,19 +474,19 @@ function clearFloor() {
   floor.env.group.traverse(o => { if (o.geometry) o.geometry.dispose(); for (const m of o.material ? [].concat(o.material) : []) { if (m.map) m.map.dispose(); if (m.alphaMap) m.alphaMap.dispose(); m.dispose(); } });
   nav.levels.clear(); floor = null;
 }
-// 場景要知道的人員組成（三層樓依 TEAM 分辦公室；人資、其他 AI 有自己的房間）
+// 場景要知道的人員組成（依 TEAM 分區；人資、其他 AI 有自己的區）
 const peopleOf = g => ({ key: g.key, team: g.teamKey, label: g.team ? g.team.label : g.teamKey, ext: !!g.ext, hr: !!g.isHr, color: colorOf(g) });
 // Build the scene for these agents (the office grows its desks with the head count).
 function buildFloor(groups) {
   clearFloor();
-  const env = SCENES[T.scene]({ count: groups.length, P: T.palette || {}, portrait: aspect < 1, people: groups.map(peopleOf), teamOrder: TEAM_ORDER, night: !!T.night, brand: CFG.building || '' });
+  const env = SCENES[T.scene]({ count: groups.length, P: T.palette || {}, portrait: aspect < 1, people: groups.map(peopleOf), teamOrder: TEAM_ORDER, night: !!T.night });
   scene.add(env.group);
-  const toA = (s, id, type, use) => ({ id, type, use, position: [s.x, -s.z, 0], yaw_deg: (s.rot || 0) * 180 / Math.PI, lift: s.y || 0, fy: s.fy || 0, g: s.g, deco: s.deco, desk: !!s.desk, room: s.room });
-  floor = { env, rooms: [], screens: new Map(), bounds: env.bounds, walls: env.walls.map(w => ({ ...w, base: w.obj.scale.y })), portrait: aspect < 1 };
+  const toA = (s, id, type, use) => ({ id, type, use, position: [s.x, -s.z, 0], yaw_deg: (s.rot || 0) * 180 / Math.PI, lift: s.y || 0, fy: s.fy || 0, deco: s.deco, desk: !!s.desk, room: s.room });
+  floor = { env, rooms: [], screens: new Map(), bounds: env.bounds, portrait: aspect < 1 };
   for (const r of env.rooms) floor.rooms.push({ id: r.id, kind: r.kind, label: r.label, cap: r.cap, area: r.area, ys: r.ys, who: r.who || null,
     anchors: { seats: r.seats.map((s, i) => toA(s, r.id + ':seat' + i, 'SEAT')), door: toA(r.door, r.id + ':door', 'STAND') } });
   floor.office = floor.rooms.find(r => r.kind === 'office') || floor.rooms[0];
-  // 辦公桌：場景有標 desk 的座位（三層樓分好幾間辦公室，人資的座位在培訓教室），否則是辦公室的座位
+  // 辦公桌：場景標 desk 的座位（分好幾區，人資的座位在人資・培訓），沒標就是第一間辦公室的座位
   floor.desks = (env.desks || []).some(s => s.desk) ? floor.rooms.flatMap(r => r.anchors.seats.filter(s => s.desk)) : floor.office.anchors.seats;
   floor.meets = floor.rooms.filter(r => r.kind === 'meet').sort((a, b) => b.cap - a.cap); floor.meeting = floor.meets[0];
   floor.rest = env.rest.map((s, i) => toA(s, 'rest' + i, s.sit ? 'SEAT' : 'STAND', s.use));
@@ -495,12 +494,11 @@ function buildFloor(groups) {
   floor.patrol = env.patrol.map((s, i) => toA(s, 'patrol' + i, 'STAND'));
   floor.train = (env.train || []).map((s, i) => toA(s, 'train' + i, 'SEAT'));   // 培訓教室的座位
   floor.entry = env.entry ? toA(env.entry, 'entry', 'STAND') : null;            // 新來的人從大門走進來
-  // walkable cells: inside the scene, minus furniture and walls; one set per storey
+  // walkable cells: inside the scene, minus furniture
   const [x0, z0, x1, z1] = env.bounds;
-  for (const L of env.levels || [{ y: 0, walk: env.walk, blocks: env.blocks }]) { navCells(x0, z0, x1, z1, true, L.walk, L.y); for (const [a, b, c, d] of L.blocks) navCells(a, b, c, d, false, null, L.y); }
-  floor.elev = env.elevator ? { ...env.elevator, y: 0, goal: 0, dir: 0, state: 'idle', t: 0, riders: [], waiting: [] } : null;
+  navCells(x0, z0, x1, z1, true, env.walk); for (const [a, b, c, d] of env.blocks) navCells(a, b, c, d, false);
   for (const s of floor.desks) addScreen(s);
-  // 牆上的小螢幕（三層樓：培訓教室顯示手冊與已讀、會議室顯示這間的會議）
+  // 小螢幕（人資・培訓顯示手冊與已讀、會議桌旁的顯示這間的會議）
   floor.boards = (env.boards || []).map(b => {
     const cv = document.createElement('canvas'); cv.width = 512; cv.height = 288;
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
@@ -509,8 +507,6 @@ function buildFloor(groups) {
     return { ...b, mesh, cv, ctx: cv.getContext('2d'), tex, sig: '' };
   });
   floor.todo = env.todo ? todoStack(env.todo) : null;
-  // 樓層牌（固定像素大小，全景也看得清楚）：場景的 floors[].label {x, y, z, text, ax}
-  floor.tags = (env.floors || []).filter(f => f.label).map(({ label: l }) => { const s = tagSprite(l.text, l.ax ?? .5); s.position.set(l.x, l.y, l.z); s.userData.label = l; env.group.add(s); return s; });
   // the big screen
   const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 576;
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
@@ -518,16 +514,10 @@ function buildFloor(groups) {
   mesh.position.set(S.x, S.y, S.z); mesh.rotation.set(S.tilt || 0, S.rot || 0, 0, 'YXZ'); mesh.userData.screen = 'big'; env.group.add(mesh);   // tilt：往後仰（桌上模型的平板）
   floor.big = { mesh, cv, ctx: cv.getContext('2d'), tex, sig: '', w: S.w, h: S.h, page: null, pageNo: [1, 1] };
   // sun shadow covers the whole scene
-  const hs = env.hs || T.view.hs || [0, 2], cy = env.tall ? (hs[0] + hs[1]) / 2 : 0, half = Math.max(x1 - x0, z1 - z0, hs[1] - hs[0]) / 2 + 4, sp = T.light.sunPos || [-10, 18, 8];
-  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2; sun.target.position.set(cx, cy, cz); sun.position.set(cx + sp[0], cy + sp[1], cz + sp[2]);
+  const hs = env.hs || T.view.hs || [0, 2], half = Math.max(x1 - x0, z1 - z0, hs[1] - hs[0]) / 2 + 4, sp = T.light.sunPos || [-10, 18, 8];
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2; sun.target.position.set(cx, 0, cz); sun.position.set(cx + sp[0], sp[1], cz + sp[2]);
   Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 80 }); sun.shadow.camera.updateProjectionMatrix();
-  cutSig = null; fit();
-}
-function tagSprite(text, ax = .5) {   // 深色的樓層牌；ax = 錨點在牌子的哪裡（1 = 右端，掛在大樓西側）
-  const cv = document.createElement('canvas'), x = cv.getContext('2d'); x.font = `800 30px ${F}`; const w = Math.ceil(x.measureText(text).width) + 36; cv.width = w; cv.height = 52;
-  x.fillStyle = 'rgba(28,36,46,.9)'; x.beginPath(); x.roundRect(0, 0, w, 52, 12); x.fill(); x.fillStyle = '#ffffff'; x.font = `800 30px ${F}`; x.textBaseline = 'middle'; x.fillText(text, 18, 28);
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })); s.renderOrder = 8; s.center.set(ax, .5); s.userData.px = [w, 52]; return s;
+  applyGround(); renderRooms(); fit();
 }
 // 老師桌上的文件夾：一份＝一件老師待辦（最多疊 12 份），上面一個固定大小的牌子「老師待辦 N」；點了打開老師待辦
 function todoStack(p) {
@@ -800,34 +790,17 @@ const partyName = q => window.cloudlogBridge && window.cloudlogBridge.name ? win
 function colorOf(g) { const m = /var\((--[\w-]+)\)/.exec(g.team ? g.team.hue : ''); return css(m ? m[1] : '--t5') || '#888'; }
 function release(key) { for (const [id, k] of held) if (k === key) held.delete(id); }
 function claim(key, list) { for (const a of list) { const h = held.get(a.id); if (!h || h === key) { held.set(a.id, key); return a; } } return null; }
-// Seats: teammates side by side (TEAM order from config, then the rest), a new desk group when a team would be split
-const homeOf = new Map();    // key -> 他那一間（三層樓：座位不夠時站在自己那間）
+// Seats by area: 人資 → 人資・培訓的人資座位、其他 AI → 夥伴 AI、有自己區的 TEAM → 那一區、其他人 → 專案・個人；同一區依暱稱排。
+// 同一種人可以有好幾區（離岸風場的夥伴 AI 坐兩座平台）：座位接起來依序坐
+const homeOf = new Map();    // key -> 他那一區（座位不夠時站在那一區）
 function planSeats(groups) {
   deskOf.clear(); homeOf.clear();
-  if (floor.rooms.some(r => r.who)) {   // 依房間坐（人資 → 培訓教室的人資座位、其他 AI → 夥伴辦公室、有自己辦公室的 TEAM → 那間、其他人 → 專案室），同一組依暱稱排
-    // 同一種人可以有好幾間（離岸風場的夥伴 AI 坐兩座平台）：座位接起來依序坐
-    const mine = g => floor.rooms.filter(r => r.who && (g.isHr ? r.who.hr : g.ext ? r.who.ext : (r.who.teams || []).includes(g.teamKey)));
-    const roomsOf = g => { const l = mine(g); return l.length ? l : [floor.rooms.find(r => r.who && r.who.rest) || floor.office]; };
-    const by = new Map(); for (const g of groups) { const rs = roomsOf(g), k = rs.map(r => r.id).join(); if (!by.has(k)) by.set(k, { rs, list: [] }); by.get(k).list.push(g); }
-    for (const { rs, list } of by.values()) { const seats = rs.flatMap(r => r.anchors.seats.filter(s => s.desk));
-      list.sort((a, b) => nickOf(a).localeCompare(nickOf(b), 'zh-Hant')).forEach((g, i) => { const s = seats[i];
-        if (s) deskOf.set(g.key, s); homeOf.set(g.key, s ? rs.find(r => r.anchors.seats.includes(s)) : rs[0]); }); }
-    return;
-  }
-  const seats = floor.office.anchors.seats, gs = floor.env.groupSize || 6;
-  const rank = k => { const i = TEAM_ORDER.indexOf(k); return i < 0 ? TEAM_ORDER.length : i; };
-  const teams = new Map(); for (const g of [...groups].sort((a, b) => rank(a.teamKey) - rank(b.teamKey) || a.teamKey.localeCompare(b.teamKey) || nickOf(a).localeCompare(nickOf(b)))) {
-    if (!teams.has(g.teamKey)) teams.set(g.teamKey, []); teams.get(g.teamKey).push(g); }
-  // 一組桌：場景有標 g（劇場的一排、公寓的一層）就照 g，否則每 gs 個一組；end[i] = i 那一組最後一個座位的下一個
-  const end = seats.map((s, i) => i);
-  for (let i = seats.length - 1; i >= 0; i--) end[i] = seats[i].g == null ? Math.min(seats.length, (Math.floor(i / gs) + 1) * gs) : i + 1 < seats.length && seats[i + 1].g === seats[i].g ? end[i + 1] : i + 1;
-  const first = i => i === 0 || (seats[i].g == null ? i % gs === 0 : seats[i - 1].g !== seats[i].g);
-  let idx = 0, spare = Math.max(0, seats.length - groups.length);
-  for (const list of teams.values()) {
-    if (idx < seats.length && !first(idx)) { const left = end[idx] - idx, next = end[idx] < seats.length ? end[end[idx]] - end[idx] : left;
-      if (left < Math.min(list.length, next) && left <= spare) { spare -= left; idx += left; } }   // 這個 TEAM 會被拆開、而且還有空位：從下一組開始坐
-    for (const g of list) { if (idx < seats.length) deskOf.set(g.key, seats[idx++]); }
-  }
+  const mine = g => floor.rooms.filter(r => r.who && (g.isHr ? r.who.hr : g.ext ? r.who.ext : (r.who.teams || []).includes(g.teamKey)));
+  const roomsOf = g => { const l = mine(g); return l.length ? l : [floor.rooms.find(r => r.who && r.who.rest) || floor.office]; };
+  const by = new Map(); for (const g of groups) { const rs = roomsOf(g), k = rs.map(r => r.id).join(); if (!by.has(k)) by.set(k, { rs, list: [] }); by.get(k).list.push(g); }
+  for (const { rs, list } of by.values()) { const seats = rs.flatMap(r => r.anchors.seats.filter(s => s.desk));
+    list.sort((a, b) => nickOf(a).localeCompare(nickOf(b), 'zh-Hant')).forEach((g, i) => { const s = seats[i];
+      if (s) deskOf.set(g.key, s); homeOf.set(g.key, s ? rs.find(r => r.anchors.seats.includes(s)) : rs[0]); }); }
 }
 function deskFor(ag) {   // 沒有座位（人比座位多）就站在自己那間的桌子旁邊
   if (!deskOf.has(ag.key)) { const r = homeOf.get(ag.key) || floor.office; deskOf.set(ag.key, jitter(r.anchors.seats.find(s => s.desk) || r.anchors.seats[0] || r.anchors.door, ag.key, 1.2)); }
@@ -839,8 +812,8 @@ function jitter(a, key, r = .45) {
   const [sx, sz] = snap(a.position[0] + Math.cos(ang) * r, -(a.position[1] + Math.sin(ang) * r), a.fy);
   return { ...a, id: a.id + '~', position: [sx, -sz, 0], shared: true };
 }
-// 休息去處：打亂順序；多層的場景大約三分之二的時候先挑同一層的（三層樓很寬，換樓層要走很遠、坐電梯）
-function restSpots(ag) {   // 有島的場景（離岸風場）先挑同一座平台或船上的，換島要坐交通船
+// 休息去處：打亂順序；有島的場景（離岸風場）大約三分之二的時候先挑同一座平台或船上的（換島要坐交通船）
+function restSpots(ag) {
   const pool = [...floor.rest].sort(() => Math.random() - .5), fy = ag.fy || 0, I = floor.env.islandAt, pos = ag.p.g.position, here = I ? I(pos.x, pos.z) : null;
   const same = I ? s => { const q = B2T(s.position); return I(q.x, q.z) === here; } : s => Math.abs((s.fy || 0) - fy) < .5;
   return Math.random() < .65 ? [...pool.filter(same), ...pool.filter(s => !same(s))] : pool;
@@ -850,7 +823,7 @@ function targetFor(ag) {
   switch (ag.mode) {
     case 'meet': { const mr = meetRoomOf(ag.group.meetMsg && ag.group.meetMsg.meeting_id).anchors; return claim(k, mr.seats) || jitter(mr.door, k, .8); }
     case 'present': return claim(k, floor.stands) || deskFor(ag);   // 在大螢幕前報告
-    case 'train': return ag.group.isHr ? deskFor(ag) : claim(k, floor.train) || deskFor(ag);   // 到培訓教室讀手冊（人資本來就坐在培訓教室；沒有培訓教室的場景在座位上讀）
+    case 'train': return ag.group.isHr ? deskFor(ag) : claim(k, floor.train) || deskFor(ag);   // 到人資・培訓讀手冊（人資本來就坐在那裡；坐滿了就在座位上讀）
     case 'patrol': return jitter(floor.patrol[ag.step++ % floor.patrol.length], k + ag.step, .35);
     case 'rest': {   // rests at the desk; now and then goes out (steps, benches, flowers, under a tree…), then back
       if (ag.restPhase === 'desk' && Math.random() < .55) {
@@ -862,25 +835,19 @@ function targetFor(ag) {
     default: return deskFor(ag);   // work, call (在座位上講), record (在座位上錄)
   }
 }
-const groundAt = (x, z, fy) => floor && floor.env.heightAt ? floor.env.heightAt(x, z) : fy || 0;   // 劇場的階梯、公寓的樓層
-const hashOf = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
-// Route: A* on one storey; to change storeys walk to the elevator door (everyone waits at a slightly different spot) and ride.
-// The rest of the way is found when the elevator stops at the new storey (stopAt).
-function route(sx, sz, sfy, gx, gz, gfy, key) {
-  const E = floor.elev, I = floor.env.islandAt;
-  if (I) { const a = I(sx, sz), b = I(gx, gz);   // 離岸風場：到別的平台或船上，先走到碼頭、坐交通船過去，上岸後再找路
+const groundAt = (x, z, fy) => floor && floor.env.heightAt ? floor.env.heightAt(x, z) : fy || 0;   // 離岸風場：平台、變電站、母船的甲板高度
+// Route: A* on the walkable cells; to another island (離岸風場) walk to the dock and take the crew boat, the rest is found ashore.
+function route(sx, sz, sfy, gx, gz) {
+  const I = floor.env.islandAt;
+  if (I) { const a = I(sx, sz), b = I(gx, gz);
     if (a != null && b != null && a !== b) { const d = floor.env.docks[a]; return [...astar(sx, sz, d.x, d.z, sfy).slice(1), { boat: a, to: b }]; } }
-  if (!E || Math.abs((sfy || 0) - (gfy || 0)) < .01) return astar(sx, sz, gx, gz, sfy).slice(1);
-  const h = hashOf(key), dx = E.door.x - (h % 3) * .42, dz = E.door.z + ((h >> 3) % 3 - 1) * .26;
-  return [...astar(sx, sz, dx, dz, sfy).slice(1), { elev: sfy || 0, to: gfy || 0 }];
+  return astar(sx, sz, gx, gz, sfy).slice(1);
 }
 function placeAt(ag, a) { const p = B2T(a.position); ag.fy = a.fy || 0; ag.gy = groundAt(p.x, p.z, ag.fy); ag.p.g.position.set(p.x, ag.gy, p.z); ag.path = []; arrive(ag, a); }
 function goTo(ag, a) {
   ag.target = a; ag.seated = false; ag.walking = true;
   if (ag.boat) return;   // 在船上：上岸後再找路
-  if (ag.ride) { if (ag.ride.phase !== 'wait') return;   // 已經在電梯裡：到了那一層再找路
-    floor.elev.waiting = floor.elev.waiting.filter(x => x !== ag); ag.ride = null; }
-  const p = B2T(a.position), cur = ag.p.g.position; ag.path = route(cur.x, cur.z, ag.fy, p.x, p.z, a.fy || 0, ag.key);
+  const p = B2T(a.position), cur = ag.p.g.position; ag.path = route(cur.x, cur.z, ag.fy, p.x, p.z);
 }
 function arrive(ag, a) {
   ag.walking = false; ag.target = a;
@@ -915,7 +882,7 @@ function planFor(ag, kind) {
   }
   return [];
 }
-ACT_NAME.train = '去培訓教室';
+ACT_NAME.train = '去人資・培訓';
 function command(key, kind) {
   const ag = agents.get(key); if (!ag || !floor) return;
   const steps = planFor(ag, kind); if (!steps.length) return;
@@ -939,7 +906,7 @@ function upsert(g, i) {
   if (!ag) {
     const p = makePerson(new THREE.Color(color), g.look || {}, !!floor.env.piece); p.g.userData.key = g.key;
     const label = makeLabel(), bubble = makeBubble();
-    ag = { key: g.key, group: g, p, label, bubble, mode, step: i, path: [], walking: false, wait: Infinity, phase: Math.random() * 6, seated: false, ov: null, fy: 0, gy: 0, ride: null, carry: false, docUntil: 0 };
+    ag = { key: g.key, group: g, p, label, bubble, mode, step: i, path: [], walking: false, wait: Infinity, phase: Math.random() * 6, seated: false, ov: null, fy: 0, gy: 0, carry: false, docUntil: 0 };
     scene.add(p.g); scene.add(label.spr); scene.add(bubble.spr); agents.set(g.key, ag);
     if (firstPlacement) placeAt(ag, targetFor(ag));
     else { const da = floor.entry || floor.office.anchors.door, d = B2T(da.position); ag.fy = da.fy || 0; ag.gy = groundAt(d.x, d.z, ag.fy); p.g.position.set(d.x, ag.gy, d.z); goTo(ag, targetFor(ag)); }   // 新來的人從大門（或辦公室門口）走進來
@@ -961,7 +928,7 @@ function relabelAll() { if (floor || lastGroups.length) update(lastGroups, lastO
 function update(groups, opts = {}) {
   lastGroups = groups; lastOpts = { fresh: opts.fresh || new Set(), active: opts.active !== false, handoffs: opts.handoffs || lastOpts.handoffs }; lastMeetings = opts.meetings || lastMeetings; lastProjects = opts.projects || lastProjects; lastTodo = opts.todo || lastTodo;
   if (opts.hr !== undefined) lastHr = opts.hr;
-  // 場景依人數建；三層樓依 TEAM 分辦公室，所以人員組成（誰是人資、其他 AI、各 TEAM 幾人）改變也要重建
+  // 場景依 TEAM 分區，所以人員組成（誰是人資、其他 AI、各 TEAM 幾人）改變就重建
   const who = SCENES[T.scene].byTeam ? groups.map(g => g.isHr ? '*hr' : g.ext ? '*ext' : g.teamKey).sort().join() : groups.length;
   const sig = JSON.stringify([who, themeName, SCENES[T.scene].portrait ? aspect < 1 : 0]);
   if (sig !== layoutSig || !floor) {
@@ -1017,7 +984,7 @@ function renderLegend() {
   lt.onclick = () => { LITE = !LITE; slowHint = false; try { localStorage.setItem('cloudlog.lite', LITE ? '1' : '0'); } catch {}
     renderer.setPixelRatio(pixelRatio()); renderer.shadowMap.enabled = !LITE; floor && floor.env.group.traverse(o => { if (o.material) o.material.needsUpdate = true; }); resize(); renderLegend(); };
   legend.append(lt);
-  // 場景（桌上模型、離岸風場）與時間（白天、夜晚）：themes.js 的 family、night。標 hidden 的舊場景（三層樓、格子公寓、劇場式）只能用網址 ?theme= 打開，
+  // 場景（離岸風場、桌上模型）與時間（白天、夜晚）：themes.js 的 family、night。config.js 自己加、標 hidden 的外觀只能用網址 ?theme= 打開，
   // 打開時按「場景」回到第一個場景
   const famOf = k => (THEMES[k] && THEMES[k].family) || k, fams = [...new Set(THEME_LIST.map(famOf))], hiddenNow = !THEME_LIST.includes(themeName);
   if (fams.length > 1 || (fams.length && hiddenNow)) { const sb = document.createElement('button'); sb.type = 'button'; sb.textContent = '場景：' + ((floor && floor.env.title) || T.label || themeName);
@@ -1028,19 +995,53 @@ function renderLegend() {
   const twin = THEME_NAMES.find(k => k !== themeName && famOf(k) === famOf(themeName) && !!THEMES[k].night !== !!T.night && (hiddenNow || THEME_LIST.includes(k)));
   if (twin) { const nb = document.createElement('button'); nb.type = 'button'; nb.textContent = '時間：' + (T.label || (T.night ? '夜晚' : '白天'));
     nb.title = '切換白天／夜晚'; nb.onclick = () => setTheme(twin); legend.append(nb); }
-  if (floor) { const caps = floor.meets.map(r => r.cap).join('／'), narrow = box.clientWidth < 560;
-    if (floor.env.summary) {   // 桌上模型、離岸風場：場景自己說有哪些地方
-      const offs = floor.rooms.filter(r => r.kind === 'office'), seats = offs.reduce((s, r) => s + r.anchors.seats.length, 0);
-      info.textContent = narrow ? `${floor.env.title}・${T.label} · ${agents.size} 位代理人`
-        : `${floor.env.title}（${T.label}）：${floor.env.summary({ offices: offs.length, seats, meets: floor.meets.length, caps })} · ${agents.size} 位代理人`;
-    } else if (floor.env.title) {   // 三層樓
-      const offs = floor.rooms.filter(r => r.kind === 'office'), seats = offs.reduce((s, r) => s + r.anchors.seats.length, 0);
-      info.textContent = narrow ? `${floor.env.title}・${T.label} · ${agents.size} 位代理人`
-        : `${floor.env.title}（${T.label}）：${offs.length} 間辦公室（${seats} 席） ＋ ${floor.meets.length} 間會議室（${caps} 人） ＋ 培訓教室 ＋ 老師辦公室 · ${agents.size} 位代理人`;
-    } else { const seats = floor.office.anchors.seats.length;
-      info.textContent = narrow ? `${T.label} · ${agents.size} 位代理人` : `${T.label}：辦公室（${seats} 席） ＋ 2 間會議室（${caps} 人） ＋ 大螢幕${floor.elev ? ' ＋ 電梯' : ''} · ${agents.size} 位代理人`; }
-    if (!userMoved && !fly && overlays().join() !== fitInset) fit();   // 資訊列、圖例的高度變了（換行、多了按鈕）：重新把整棟放進畫面
+  if (floor && floor.env.ground) {   // 地面：場景原本的（海面、桌面）→ 淺色 → 白色
+    const gb = document.createElement('button'); gb.type = 'button'; gb.textContent = '地面：' + (GROUND_TEXT[groundMode] || floor.env.ground.name || '原本');
+    gb.title = `地面顏色：${floor.env.ground.name || '原本'} → 淺色 → 白色（每個場景都適用）`;
+    gb.onclick = () => { groundMode = GROUND_MODES[(GROUND_MODES.indexOf(groundMode) + 1) % GROUND_MODES.length]; try { localStorage.setItem('cloudlog.ground', groundMode); } catch {} applyGround(); renderLegend(); };
+    legend.append(gb); }
+  renderRooms();
+  if (floor) { const caps = floor.meets.map(r => r.cap).join('／'), narrow = box.clientWidth < 560, title = floor.env.title || T.label;
+    const offs = floor.rooms.filter(r => r.kind === 'office'), seats = offs.reduce((s, r) => s + r.anchors.seats.length, 0);
+    info.textContent = narrow || !floor.env.summary ? `${title}・${T.label} · ${agents.size} 位代理人`
+      : `${title}（${T.label}）：${floor.env.summary({ offices: offs.length, seats, meets: floor.meets.length, caps })} · ${agents.size} 位代理人`;
+    if (!userMoved && !fly && overlays().join() !== fitInset) fit();   // 資訊列、按鈕列、圖例的高度變了（換行、多了按鈕）：重新把整個場景放進畫面
   }
+}
+// ---------- 跳到各區的按鈕列（2026-12-13 老師要的）：全景、各 TEAM 的區、專案・個人、夥伴 AI、會議室、大螢幕、老師、人資・培訓、咖啡角 ----------
+const ROOM_ORDER = { office: 0, meet: 1, lobby: 2, boss: 3, train: 4, cafe: 5 };
+const ROOM_SHORT = { lobby: '大螢幕', boss: '老師', train: '人資・培訓', cafe: '咖啡角' };
+function roomChips() {   // [{ id, text, color, rooms }]：同一區分成兩座平台（id 加 ~2）合成一個按鈕
+  const out = [], by = new Map();
+  const list = floor.rooms.filter(r => r.area && ROOM_ORDER[r.kind] != null)
+    .map((r, i) => ({ r, i })).sort((a, b) => ROOM_ORDER[a.r.kind] - ROOM_ORDER[b.r.kind] || a.i - b.i);
+  for (const { r } of list) { const base = r.id.replace(/~\d+$/, '');
+    if (by.has(base)) { by.get(base).rooms.push(r); continue; }
+    const team = r.who && r.who.teams && r.who.teams.length === 1 ? r.who.teams[0] : null;   // TEAM 的區：按鈕前面一個 TEAM 顏色的點
+    const ag = team && [...agents.values()].find(a => a.group.teamKey === team);
+    const c = { id: base, text: ROOM_SHORT[r.kind] || r.label || r.id, color: ag ? colorOf(ag.group) : '', rooms: [r] };
+    by.set(base, c); out.push(c); }
+  return out;
+}
+function renderRooms() {
+  if (!roomBar) return;
+  if (!floor) { roomBar.replaceChildren(); roomSig = ''; return; }
+  const chips = roomChips(), sig = JSON.stringify(chips.map(c => [c.id, c.text, c.color]));
+  if (sig === roomSig) return; roomSig = sig;
+  const mk = (id, text, color, run) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.room = id; b.setAttribute('aria-pressed', String(roomOn === id));
+    if (color) { const i = document.createElement('i'); i.style.background = color; b.append(i); }
+    b.append(text); b.title = id === 'all' ? '回到全景' : '飛到「' + text + '」'; b.onclick = run; return b; };
+  roomBar.replaceChildren(mk('all', '全景', '', () => { closeMenu(); viewAz = null; fit(true); markRoom('all'); }),
+    ...chips.map(c => mk(c.id, c.text, c.color, () => roomMenu(c.rooms[0], c.rooms))));
+}
+// 按鈕列比畫面寬（手機）時可以左右滑；右邊還有按鈕就加漸淡提示
+const roomMore = () => { if (roomBar) roomBar.classList.toggle('more', roomBar.scrollLeft + roomBar.clientWidth < roomBar.scrollWidth - 4); };
+if (roomBar) { roomBar.addEventListener('scroll', roomMore, { passive: true }); new ResizeObserver(roomMore).observe(roomBar); }
+function markRoom(id) {
+  roomOn = id; if (!roomBar) return;
+  for (const b of roomBar.children) b.setAttribute('aria-pressed', String(b.dataset.room === id));
+  const on = roomBar.querySelector('[aria-pressed="true"]'); if (on && id !== 'all') on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  roomMore();
 }
 
 // ---------- animation ----------
@@ -1049,16 +1050,12 @@ function animate(ag, dt, t) {
   const p = ag.p, ph = ag.phase;
   blink(p, t, ph);
   p.doc.visible = ag.carry || ag.docUntil > t;
-  if (ag.walking && ag.path.length && !Array.isArray(ag.path[0])) {   // 走到電梯口（按電梯、排隊）或碼頭（叫交通船）了
-    const it = ag.path.shift();
-    if (it.boat != null) startBoat(ag, it); else { ag.ride = { from: it.elev, to: it.to, phase: 'wait' }; floor.elev.waiting.push(ag); }
-  }
+  if (ag.walking && ag.path.length && !Array.isArray(ag.path[0])) startBoat(ag, ag.path.shift());   // 走到碼頭了：叫交通船
   if (ag.boat) { boatAnim(ag, dt, t); return; }
-  if (ag.ride) { rideAnim(ag, dt, t); return; }
   if (ag.walking) {
     if (!ag.path.length) { arrive(ag, ag.target); }
     else {
-      // 送交辦走快一點；離目的地（或電梯口）還很遠時也加快（三層樓很寬，從一端走到電梯要很久）
+      // 送交辦走快一點；離目的地（或碼頭）還很遠時也加快
       const [tx, tz] = ag.path[0], pos = p.g.position, dx = tx - pos.x, dz = tz - pos.z, d = Math.hypot(dx, dz), end = ag.path.findLast(Array.isArray) || ag.path[0],
         rem = Math.hypot(end[0] - pos.x, end[1] - pos.z), sp = (ag.ov && ag.ov.kind === 'handoff' ? 1.9 : 1.3) * (1 + Math.min(.5, Math.max(0, (rem - 6) / 20))) * dt;
       if (d <= sp) { pos.x = tx; pos.z = tz; ag.path.shift(); } else { pos.x += dx / d * sp; pos.z += dz / d * sp; }
@@ -1098,18 +1095,6 @@ function animate(ag, dt, t) {
   }
   if (ag.wait !== Infinity) { ag.wait -= dt; if (ag.wait <= 0) { if (ag.ov) nextStep(ag); else goTo(ag, targetFor(ag)); } }
 }
-// In the elevator: wait at the door facing it, walk in when the doors open, ride facing out (south, toward the camera).
-function rideAnim(ag, dt, t) {
-  const p = ag.p, R = ag.ride, E = floor.elev, pos = p.g.position;
-  p.hips.rotation.x = 0; p.head.rotation.set(0, 0, 0); p.armL.rotation.set(0, 0, 0); p.armR.rotation.set(ag.carry ? 1.0 : 0, 0, 0); p.torso.scale.y = 1; p.cup.visible = false;
-  if (R.phase === 'board') {
-    const k = R.k = Math.min(1, R.k + dt / .9), sw = Math.sin(t * 9 + ag.phase);
-    pos.set(R.fx + (R.tx - R.fx) * k, E.y + (k < 1 ? Math.abs(sw) * .035 : 0), R.fz + (R.tz - R.fz) * k);
-    p.g.rotation.y = k < 1 ? Math.atan2(-(R.tx - R.fx), -(R.tz - R.fz)) : Math.PI; poseLegs(p, k < 1 ? sw * .5 : 0, false); return;
-  }
-  if (R.phase === 'ride') { const s = E.slots[R.slot]; pos.set(E.x + s[0], E.y, E.z + s[1]); p.g.rotation.y = Math.PI; poseLegs(p, 0, false); return; }
-  pos.y = R.from; p.g.rotation.y = Math.atan2(-(E.x - pos.x), -(E.z - pos.z)); poseLegs(p, 0, false); p.head.rotation.x = -.15;   // 等電梯：抬頭看樓層
-}
 // 交通船（離岸風場）：每趟一艘小船從這座平台的碼頭開到那一座。下船梯（0.9 秒）→ 沿海上航道開過去 → 爬上碼頭，再找路到目的地
 function startBoat(ag, it) {
   const env = floor.env, pts = env.boatPath(it.boat, it.to), obj = env.makeBoat(), pos = ag.p.g.position;
@@ -1130,7 +1115,7 @@ function boatAnim(ag, dt, t) {
     if (k < 1) return;
     if (!up) { B.phase = 'go'; return; }
     dropBoat(ag); ag.fy = 0; ag.gy = pos.y = groundAt(pos.x, pos.z, 0); ag.walking = true;   // 上岸了：從碼頭找路
-    const tp = B2T(ag.target.position); ag.path = route(pos.x, pos.z, 0, tp.x, tp.z, ag.target.fy || 0, ag.key); return;
+    const tp = B2T(ag.target.position); ag.path = route(pos.x, pos.z, 0, tp.x, tp.z); return;
   }
   let rem = (env.boatSpeed || 3.6) * dt;   // 沿航道開
   while (rem > 0 && B.seg < B.pts.length - 1) { const a = B.pts[B.seg], b = B.pts[B.seg + 1], L = Math.max(1e-3, Math.hypot(b[0] - a[0], b[1] - a[1])), left = (1 - B.u) * L;
@@ -1141,42 +1126,8 @@ function boatAnim(ag, dt, t) {
   pos.set(o.position.x, deck, o.position.z); p.g.rotation.y = o.rotation.y + Math.PI;   // 站在船上面向船頭
   if (B.seg >= B.pts.length - 1) { const dk = env.docks[B.to]; Object.assign(B, { phase: 'up', k: 0, dx: dk.x, dz: dk.z, dy: groundAt(dk.x, dk.z, 0) }); }
 }
-// One car. It stops where riders want to get off or people wait (and there is room), nearest first in its current direction;
-// at a stop the doors stay open 1.4 s while people walk out and in.
-function stepElevator(dt) {
-  const E = floor && floor.elev; if (!E) return;
-  const alive = ag => agents.get(ag.key) === ag && ag.ride;
-  E.riders = E.riders.filter(alive); E.waiting = E.waiting.filter(alive);
-  if (E.state === 'door') { if ((E.t -= dt) <= 0) { E.state = 'idle'; for (const ag of E.riders) ag.ride.phase = 'ride'; } }
-  else if (E.state === 'move') {
-    const d = E.goal - E.y, v = Math.min(2.4, .6 + 1.8 * Math.abs(d)) * dt;
-    E.y = Math.abs(d) <= v ? E.goal : E.y + Math.sign(d) * v;
-    if (E.y === E.goal) stopAt(E, E.goal);
-  } else {
-    const room = E.riders.length < E.slots.length, want = [...E.riders.map(a => a.ride.to), ...(room ? E.waiting.map(a => a.ride.from) : [])];
-    if (want.length) {
-      if (want.some(f => Math.abs(f - E.y) < .01)) stopAt(E, E.y);
-      else { let ahead = want.filter(f => E.dir >= 0 ? f > E.y : f < E.y); if (!ahead.length) ahead = want;
-        E.goal = ahead.reduce((b, f) => Math.abs(f - E.y) < Math.abs(b - E.y) ? f : b); E.dir = Math.sign(E.goal - E.y); E.state = 'move'; }
-    }
-  }
-  E.car.position.y = E.y;
-}
-function stopAt(E, f) {
-  for (const ag of E.riders.filter(a => Math.abs(a.ride.to - f) < .01)) {   // 出電梯，從這一層找路到目的地
-    E.riders.splice(E.riders.indexOf(ag), 1); ag.ride = null; ag.fy = ag.gy = f; ag.p.g.position.y = f;
-    const tp = B2T(ag.target.position); ag.path = [[E.door.x, E.door.z], ...route(E.door.x, E.door.z, f, tp.x, tp.z, ag.target.fy || 0, ag.key)]; ag.walking = true;
-  }
-  const used = new Set(E.riders.map(a => a.ride.slot));
-  for (const ag of E.waiting.filter(a => Math.abs(a.ride.from - f) < .01)) {
-    const slot = E.slots.findIndex((_, i) => !used.has(i)); if (slot < 0) break;
-    used.add(slot); E.waiting.splice(E.waiting.indexOf(ag), 1); E.riders.push(ag);
-    const pos = ag.p.g.position, s = E.slots[slot]; Object.assign(ag.ride, { phase: 'board', slot, k: 0, fx: pos.x, fz: pos.z, tx: E.x + s[0], tz: E.z + s[1] });
-  }
-  E.state = 'door'; E.t = 1.4;
-}
 
-// ---------- 交辦：代理人派給另一個代理人的指令（app.js 的 handoffsOf），派的人拿文件夾走過去（格子公寓坐電梯），對方說「收到！」 ----------
+// ---------- 交辦：代理人派給另一個代理人的指令（app.js 的 handoffsOf），派的人拿文件夾走過去（或用場景的 courier 送），對方說「收到！」 ----------
 // 每件只播一次（記在瀏覽器）；一次一趟，同一個人派給好幾個人就順路一起送（最多 4 人）；打開看板時最多補播最近 6 件。
 const HAND_KEY = 'cloudlog.handoffs', later = [];
 let handSeen = new Set(), handQ = [], handAt = 4, lastHand = [];
@@ -1252,7 +1203,6 @@ renderer.setAnimationLoop(() => {
   floor.env.tick(t);
   if (t - (floor.scrT || 0) > (LITE ? 2 : .5)) { floor.scrT = t; for (const scr of floor.screens.values()) if (scr.agent) drawScreen(scr, scr.agent, t); drawBig(); drawBoards(); }
   if (floor.todo) { const s = 62 * pxWorld(); floor.todo.spr.scale.set(s, s / 4, 1); floor.todo.spr.visible = showNames; }
-  for (const s of floor.tags) { const k = pxWorld() * (aspect < 1 ? .4 : .48); s.scale.set(s.userData.px[0] * k, s.userData.px[1] * k, 1); }   // k 和 placeTags() 的一樣
   // 一字名牌拉近看（每公尺超過 48 像素）自動換成全名，拉遠（低於 40）換回來
   const ppm = 1 / pxWorld(), full = nameMode === 'full' || (nameMode === 'abbr' && (nameFull ? ppm > 40 : ppm > 48));
   if (full !== nameFull) { nameFull = full; for (const ag of agents.values()) if (ag.labelData) ag.label.set({ ...ag.labelData, full }); }
@@ -1265,13 +1215,12 @@ renderer.setAnimationLoop(() => {
     const bb = ag.bubble; if (bb.spr.visible && t > bb.until) bb.spr.visible = false;
     if (bb.spr.visible) { bb.spr.position.copy(ag.label.spr.position); bb.spr.center.y = showNames ? -.75 : 0; bb.spr.scale.set(s * 2, s * 2 * 96 / 512, 1); }
   }
-  stepElevator(dt);
   stepHandoffs(t); stepCourier(t);
   declutter(dt);
   meetingTalk(t);
   stepFly(t);
   if (menu.el && menu.track) placeMenu();
-  controls.update(); cutaway(); renderer.render(scene, camera);
+  controls.update(); renderer.render(scene, camera);
 });
 
 // 名牌避讓：坐得很近的人名牌會疊在一起。每張畫面把名牌投影到螢幕上，由下往上排，被擋到的就往上推，再慢慢移過去。
@@ -1350,7 +1299,7 @@ function stateText(ag) { return ag.ov ? '指揮中：' + ag.ov.label : STATES[ag
 function personMenu(ag) {
   const items = [{ label: '查看紀錄與指令', cls: 'pri', run: () => { if (window.cloudlogBridge) window.cloudlogBridge.open(ag.key); } }, { sep: '讓他做…' }];
   for (const [k, name] of ACTIONS) items.push({ label: name, run: () => command(ag.key, k) });
-  if (floor.train.length && !ag.group.isHr) items.splice(items.length - 1, 0, { label: ACT_NAME.train, run: () => command(ag.key, 'train') });   // 有培訓教室的場景
+  if (floor.train.length && !ag.group.isHr) items.splice(items.length - 1, 0, { label: ACT_NAME.train, run: () => command(ag.key, 'train') });   // 有人資・培訓的場景
   const h = lastHand.find(q => (q.from === ag.key || q.to === ag.key) && agents.get(q.from) && agents.get(q.to));
   if (h) { const other = agents.get(h.from === ag.key ? h.to : h.from);
     items.push({ label: h.from === ag.key ? `重播：交辦給 ${shortName(other)}` : `重播：${shortName(other)} 送來的交辦`, run: () => deliver(agents.get(h.from), [h]) }); }
@@ -1375,7 +1324,7 @@ function stepFly(t) {
 const clampZoom = z => Math.min(controls.maxZoom, Math.max(controls.minZoom, z));
 function focusPoint(p, near) {   // pan to p keeping the viewing direction; zoom in so about `near` metres fit the height
   const { az, el } = camAngles();
-  const t = floor && floor.env.tall ? p.clone() : p.clone().addScaledVector(viewDir(az, el), -(p.y - .3) / Math.sin(el));
+  const t = p.clone().addScaledVector(viewDir(az, el), -(p.y - .3) / Math.sin(el));
   flyTo(t, az, el, clampZoom(Math.max(camera.zoom, VIEW_H / near)));
 }
 function focusFace(obj, w, h, el = .36, margin = 1.6) {   // look straight at a flat screen (its front is the local +z)
@@ -1387,17 +1336,19 @@ function focusFace(obj, w, h, el = .36, margin = 1.6) {   // look straight at a 
   flyTo(c, az, el, zoom);
   return { c, right: new THREE.Vector3(n.z, 0, -n.x) };   // right-hand side as seen from the front
 }
-function focusRoom(r) {   // the whole room, seen from the current side
-  const { az, el } = camAngles(), [x0, z0, x1, z1] = r.area, ys = r.ys || [0], tall = !!floor.env.tall;
-  const f = frameBox([x0 - .3, z0 - .3, x1 + .3, z1 + .3], az, el, 1.12, [ys[0], ys[ys.length - 1] + (tall ? 2.3 : 1.6)], overlays(), tall ? null : .3);
+function focusRoom(r) { focusArea([r]); }   // the whole room, seen from the current side
+function focusArea(rs) {   // 好幾間一起（離岸風場分成兩座平台的區）
+  const { az, el } = camAngles(), ys = rs.flatMap(r => r.ys || [0]);
+  const box4 = [Math.min(...rs.map(r => r.area[0])) - .3, Math.min(...rs.map(r => r.area[1])) - .3, Math.max(...rs.map(r => r.area[2])) + .3, Math.max(...rs.map(r => r.area[3])) + .3];
+  const f = frameBox(box4, az, el, 1.12, [Math.min(...ys), Math.max(...ys) + 1.6], overlays());
   flyTo(f.t, az, el, clampZoom(f.zoom));
 }
 const roomName = r => r.kind === 'meet' ? `${r.label}（${r.cap} 人）` : r.kind === 'office' && !r.who ? '辦公室' : r.label || '辦公室';
 const inRoom = (r, v) => v.x >= r.area[0] && v.x <= r.area[2] && v.z >= r.area[1] && v.z <= r.area[3] && (!r.ys || (v.y > r.ys[0] - .4 && v.y < r.ys[r.ys.length - 1] + 2));
 const backItem = () => ({ label: '回到全景', cls: 'mut', run: () => fit(true) });
-function roomMenu(r) {
-  focusRoom(r);
-  const here = [...agents.values()].filter(ag => inRoom(r, ag.p.g.position));
+function roomMenu(r, rs = [r]) {   // rs：同一區分成好幾塊（離岸風場的兩座平台）時一起看、一起列人
+  focusArea(rs); markRoom(r.id.replace(/~\d+$/, ''));
+  const here = [...agents.values()].filter(ag => rs.some(q => inRoom(q, ag.p.g.position)));
   const items = here.map(ag => ({ label: shortName(ag) + '（' + stateText(ag) + '）', dot: colorOf(ag.group),
     run: () => { focusPoint(ag.p.g.position.clone().setY(1), 8); personMenu(ag); return true; } }));
   if (!here.length) items.push({ label: '目前沒有人', disabled: true, run: () => {} });
@@ -1408,7 +1359,8 @@ function roomMenu(r) {
   if (r.kind === 'lobby') items.unshift({ label: '看大螢幕', run: () => { screenMenu(floor.big.mesh); return true; } });
   items.push(backItem());
   const q = r.meetingId && lastMeetings.find(m => m.id === r.meetingId);
-  showMenu(roomName(r), q ? '會議中：' + q.title : here.length ? `${here.length} 位代理人在這裡` : '', items, () => new THREE.Vector3(r.area[2], (r.ys ? r.ys[0] : 0) + 1, (r.area[1] + r.area[3]) / 2), false);
+  const ex = Math.max(...rs.map(q => q.area[2])), ez = rs.reduce((s, q) => s + (q.area[1] + q.area[3]) / 2, 0) / rs.length;
+  showMenu(roomName(r), q ? '會議中：' + q.title : here.length ? `${here.length} 位代理人在這裡` : '', items, () => new THREE.Vector3(ex, (r.ys ? r.ys[0] : 0) + 1, ez), false);
 }
 // 牆上的小螢幕（培訓教室、會議室）：轉到正面，選單打開人資頁或這場會議
 function boardMenu(b) {
@@ -1418,7 +1370,7 @@ function boardMenu(b) {
   if (b.kind === 'train') items.push({ label: '打開人資頁', cls: 'pri', run: () => { if (br && br.hr) br.hr(); } });
   else if (q) items.push({ label: '打開這場會議', cls: 'pri', run: () => { if (br) br.meetings(q.id); } });
   else items.push({ label: '打開會議列表', run: () => { if (br) br.meetings('list'); } });
-  if (r) items.push({ label: '看整間' + (r.kind === 'train' ? '教室' : '會議室'), run: () => { roomMenu(r); return true; } });
+  if (r) items.push({ label: '看這一區', run: () => { roomMenu(r); return true; } });
   items.push(backItem());
   showMenu((r ? r.label : '會議室') + '的螢幕', b.kind === 'train' ? '手冊、已讀、公告' : q ? '會議中：' + q.title : '空閒', items,
     () => narrow ? f.c.clone().setY(f.c.y - b.h / 2) : f.c.clone().addScaledVector(f.right, b.w / 2 + .15), false, narrow);

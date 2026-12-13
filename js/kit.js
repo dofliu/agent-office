@@ -1,4 +1,4 @@
-// 場景共用的工具與家具（2026-12-13 從 tower.js 拆出來，三層樓、桌上模型、離岸風場都用）。
+// 場景共用的工具與家具（2026-12-13 從三層樓辦公室拆出來，離岸風場、桌上模型都用；三層樓本身同一天刪除）。
 // Builder：同一個材質的零件合成一個網格（只留 position、normal、uv），draw call 少很多。
 // kit(G, B, C, NIGHT)：G 場景的 group、B 這個場景的 Builder、C 配色（DEF 加上 themes.js 的 palette）、NIGHT 夜晚。
 //   回傳材質 M(key, color, opts)、幾何（bx 方塊、rb 圓角方塊、cy 圓柱、sp 球、ic 二十面體、cone、pad 圓角板、flat、disc）、貼圖（tex、texWood、texCarpet、texStone）、
@@ -42,7 +42,7 @@ export class Builder {
   }
 }
 
-// 家具與建築的預設配色（三層樓的晨光；其他場景蓋掉自己要的欄位）
+// 家具與建築的預設配色（原本是三層樓的晨光；wind.js、table.js 蓋掉自己要的欄位）
 export const DEF = {
   sky: ['#a9cfe8', '#f7e7d3'], ground: '#a8cf8e', ground2: '#93bf7b', path: '#e8dfcf', terrace: '#ddd5c6', flower: ['#e8705a', '#f2c14e', '#f6f1e7', '#c86fb4'],
   slab: '#e9e4da', fascia: '#c9c0b0', col: '#d9d3c8', wall: '#f7f4ee', wallLow: '#ebe5da', trim: '#8f989f', glass: '#cfe6f2', frost: '#eef5f8',

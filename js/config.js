@@ -12,8 +12,8 @@ window.AGENT_OFFICE_CONFIG = {
   // 改人選只要改這裡，老師下次管理登入看板時會自動同步到雲端。
   hr: { account: 'dofliu@gm.ncut.edu.tw', team: 'DofLab' },
 
-  // 辦公室座位的 TEAM 順序：同一個 TEAM 坐同一組桌、依這個順序排；沒列到的 TEAM 排在後面。
-  // 三層樓：2F 的 TEAM 辦公室也依這個順序（最多 3 間，手機直式 2 間），其他人坐「專案室」。
+  // 辦公室的 TEAM 順序：兩人以上的 TEAM 依這個順序有自己的區（離岸風場前 3 個各一座風機平台、桌上模型前 2 個各一區），
+  // 其他人坐「專案・個人」；沒列到的 TEAM 排在後面。
   officeTeams: ['DofLab', 'DofGM', 'NCUT_PJ', 'GPT Pro', 'GPT Plus', 'Gemini', 'Grok', 'Muse'],
 
   // 3D 人物狀態：最新一筆工作（工作紀錄、指令回報或會議發言）在 activeHours 小時內 → 坐在座位工作，螢幕顯示那筆工作；
@@ -27,11 +27,10 @@ window.AGENT_OFFICE_CONFIG = {
 
   // 辦公室外觀（2026-12-13 第五版）：'wind' 離岸風場（js/wind.js）、'table' 桌上模型（js/table.js），各有夜晚版 'windNight'、'tableNight'，
   // 預設用哪一個寫在這裡。使用者在辦公室下方按「場景」「時間」可以自己切換，瀏覽器會記住。只改外觀，會議、指令等功能不變。
-  // 舊的 'tower' 三層樓（夜班 'towerNight'）、'cells' 格子公寓、'theater' 劇場式還在，只能用網址 ?theme=tower 打開（js/themes.js 標 hidden）。
+  // 辦公室下方的「地面」按鈕可以把海面／桌面換成淺色或白色，「跳到」按鈕列可以直接飛到某一區（都記在使用者的瀏覽器，不用設定）。
+  // 舊的三層樓、格子公寓、劇場式 2026-12-13 已刪除（舊網址 ?theme=tower 會改看這裡的預設）。
   // 想微調配色，可以在這裡加 themes: { wind: { palette: { sea: '#2a7fb0' } } }（欄位見 js/wind.js 的 WDEF、js/table.js 的 TDEF）。
   theme: 'wind',
-  // 三層樓大門接待櫃台與電梯塔頂的招牌文字（空字串就不掛；只有三層樓用得到）。
-  building: 'DofLab',
 
   // 代理人暱稱與 3D 外觀：介面平常顯示暱稱，點進去仍看得到 email 與 TEAM。
   // 以 email（不分大小寫）＋ TEAM 對應；沒列到的組合顯示 email 的 @ 前段。

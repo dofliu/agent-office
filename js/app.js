@@ -347,7 +347,7 @@
     const hr = hbState(Date.now()), hrOn = !state.public && !!state.hdocs;
     hr.on = hrOn; hr.dups = hrOn ? (state.dups || []).filter(d => d && d.a && d.b && !dupDone.has(dupSig(d)) && !NOT_WORK.test(d.a.topic || '') && !NOT_WORK.test(d.b.topic || '')) : [];
     for (const a of accounts) { a.reads = hr.docs.filter(d => d.required).map(d => ({ d, st: readOf(hr, a.key, d) })); a.unread = a.reads.filter(r => r.st === 'old' || r.st === 'no').length; a.intro = hr.intros[a.key] || null; }
-    // 三層樓辦公室：人資坐培訓教室的人資座位；剛讀完手冊（回條）或寫自我介紹的人，45 分鐘內到培訓教室（office.js 的「培訓」狀態）
+    // 辦公室：人資坐人資・培訓的人資座位；剛讀完手冊（回條）或寫自我介紹的人，45 分鐘內到人資・培訓（office.js 的「培訓」狀態）
     const hrAcc = CFG.hr && CFG.hr.account ? String(CFG.hr.account).trim().toLowerCase() : '', hrKey = hrAcc ? (state.public ? HASH_OF.get(hrAcc) || hrAcc : hrAcc) + '|' + teamKey(CFG.hr.team) : '';
     const lastRc = {}; for (const r of hr.receipts) if (!lastRc[r.key] || lastRc[r.key].t < r.t) lastRc[r.key] = r;
     for (const a of accounts) { const rc = lastRc[a.key], it = a.intro, d = rc && hr.docs.find(x => x.doc === rc.doc);
@@ -1283,7 +1283,7 @@ ${rosterLines(me)}
   }
   // ---------- 老師待辦：等老師決定的事＋卡住、拖太久、逾期、資料不完整的事，集中在一個面板 ----------
   const ago = ts => { const d = Math.floor((Date.now() - ts) / 86400e3); return d >= 1 ? `${d} 天前` : rel(ts); };
-  // 交辦（2026-12-05）：代理人派給另一個代理人的指令，3D 辦公室播一次「派的人拿文件夾走過去」（格子公寓坐電梯）。
+  // 交辦（2026-12-05）：代理人派給另一個代理人的指令，3D 辦公室播一次（離岸風場是無人機、桌上模型是指令卡飛過去）。
   // 派的人：指令 from 是代理人；「會議 M… 主持人 email」是那位主持人；「會議 M…（老師核准）」算那場會議的主持人送的。老師直接下的指令不播。
   const HAND_HOURS = 24;
   function senderOf(c, m) {
@@ -1424,7 +1424,7 @@ ${rosterLines(me)}
   }
   const HR = CFG.hr && CFG.hr.account ? { account: String(CFG.hr.account).trim().toLowerCase(), team: String(CFG.hr.team || '') } : null;
   const hrName = () => HR ? partyName(HR) : '還沒指定';
-  // 三層樓辦公室培訓教室牆上的螢幕：每份手冊目前的版本、等核准的新版、讀過的人數、最新公告、等整併的修訂提議（公開精簡版、舊版 Apps Script 不顯示）
+  // 人資・培訓的螢幕：每份手冊目前的版本、等核准的新版、讀過的人數、最新公告、等整併的修訂提議（公開精簡版、舊版 Apps Script 不顯示）
   function hrBoard(m) {
     if (!m.hr.on) return null;
     const hr = m.hr, n = m.accounts.length;

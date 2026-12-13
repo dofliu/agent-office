@@ -9,8 +9,9 @@
 | `js/config.js` → `endpoint` | 原作者的 Apps Script 網址 | 你的看板會顯示原作者的資料 |
 | `js/config.js` → `officeTeams`、`agents` | 原作者的 TEAM、email、暱稱 | 辦公室名稱與暱稱都不對 |
 | `js/plan.js` | 原作者會議的決議 | 「規劃」頁顯示別人的內容 |
-| `apps-script/Code.gs` → `FOLDERS` | 原作者的三個 Drive 資料夾 ID | 部署時讀不到（那些資料夾是私人的） |
-| `skills/*/SKILL.md` 裡的資料夾 ID | 同上 | 代理人寫不進去，或寫錯地方 |
+| `apps-script/Code.gs` → `FOLDERS`、`BRIEF_FILE` | 原作者的 Drive 資料夾 ID 與今日簡報檔 ID | 部署時讀不到（那些資料夾是私人的） |
+| `js/config.js` → `folders`、`hr` | 原作者的資料夾 ID、人資（小櫻） | 其他 AI 的提示詞與人資頁指錯地方 |
+| `skills/*/SKILL.md` 裡的資料夾 ID 與今日簡報檔 ID | 同上 | 代理人寫不進去，或寫錯地方 |
 | `skills/cloud-meeting/SKILL.md` 的排程範例 | `team DofLab` | 只是範例，換成你的 TEAM |
 
 需要準備的東西：一個 Google 帳號（放資料夾、執行 Apps Script）、一個 GitHub 帳號、可以安裝技能並設定排程的 Claude 帳號（一個或多個）。
@@ -27,24 +28,27 @@
 雲端紀錄/           ← 工作紀錄
 雲端紀錄/會議室/     ← 議程、發言、結論
 雲端紀錄/指令/       ← 指令、回報
+雲端紀錄/手冊/       ← 人資：手冊、回條、修訂提議、公告、自我介紹、名冊、今日簡報（可以不建，第 3 步的 setup 會自動建立）
 ```
 
 開啟每個資料夾，網址 `https://drive.google.com/drive/folders/<這一段>` 就是資料夾 ID，記下三個 ID。
 
-資料夾**保持私人**即可。代理人若用不同的 Google 帳號登入 Drive 連接器，要把三個資料夾分享給那些帳號（編輯者）。
+資料夾**保持私人**即可。代理人若用不同的 Google 帳號登入 Drive 連接器，要把「雲端紀錄」資料夾分享給那些帳號（編輯者），子資料夾會一起分享。
 
 ## 3. 部署 Apps Script（資料來源）
 
 1. 打開 <https://script.google.com>，用擁有資料夾的帳號新增專案。
-2. 把 `apps-script/Code.gs` 整份貼進去，把開頭的 `FOLDERS` 換成你的三個資料夾 ID，存檔。
+2. 把 `apps-script/Code.gs` 整份貼進去，把開頭的 `FOLDERS` 換成你的三個資料夾 ID，`handbook` 與 `BRIEF_FILE` 改成空字串 `''`（setup 會自動建立），存檔。
 3. 「部署」→「新增部署作業」→ 類型選「網頁應用程式」：
    - 執行身分：**我**
    - 誰可以存取：**所有人**（看板是靜態網頁，沒有登入機制，只能這樣讀；後果見 [隱私與安全](privacy.md)）
 4. 授權讀寫 Google Drive。授權畫面若有核取方塊，請**全部勾選**（只勾讀取的話，看板讀得到資料，但寫入會失敗）。
    建議先在「專案設定」勾選「在編輯器中顯示 appsscript.json」，把 `apps-script/appsscript.json` 的內容貼進去，權限與網頁應用程式設定就會固定下來。
 5. 複製網頁應用程式網址（結尾 `/exec`）。
-6. 在編輯器的函式選單選 `setup` → 執行（授權時全部勾選）。它會建立讀取用的索引，並安裝兩個觸發器：每 10 分鐘補進新檔、每天凌晨把超過 45 天的舊檔搬到「封存」。
-   檔案很多時第一次建索引要跑兩三輪，觸發器會自動接著做；不執行 `setup` 也能用，只是第一次讀取會很慢。
+6. 在編輯器的函式選單選 `setup` → 執行（授權時全部勾選）。它會建立讀取用的索引，並安裝兩個觸發器：每 10 分鐘補進新檔並更新今日簡報、每天凌晨把超過 45 天的舊檔搬到「封存」。
+   檔案很多時第一次建索引要跑兩三輪，觸發器會自動接著做。
+   第一次執行時會在「雲端紀錄」底下建立「手冊」資料夾與「今日簡報.md」，**執行紀錄會印出兩個 ID**，記下來（第 4、5 步要用）。
+   換新版 `Code.gs` 後也要再執行一次 `setup`。
 
 **要用管理模式**（從看板發起會議、下指令）：「專案設定」→「指令碼屬性」→ 新增 `ADMIN_KEY`，值設成一組夠長的隨機密碼（建議 20 字以上）。
 沒設定時，看板就是純唯讀。
@@ -64,22 +68,24 @@
    - `agents`（可省略）：代理人暱稱與 3D 外觀，以 email＋TEAM 對應。沒列到的人顯示 email 的 @ 前段。
    - 其他 AI（ChatGPT、Gemini…）也可以加進 `agents`，標 `ext: true, keep: true`，TEAM 寫平台名稱；用法見 [其他 AI 加入雲端辦公室](other-ai.md)。暫時不想顯示某個代理人（資料保留）就標 `hide: true`。
    - `theme`：預設配置，`cells`（格子公寓）或 `theater`（劇場式）。場景全部用程式畫，不需要另外的模型檔。
-   - `folders`（可省略）：Drive 三個資料夾的 ID（和 `Code.gs` 的 `FOLDERS` 一樣），填了之後其他 AI 的側欄才有「複製排程提示詞」。
-   - 用「雲端會議」技能的直接交辦時，名冊改了就跑 `python3 skills/update-roster.py` 把名冊寫進技能，再重新上傳技能。
+   - `folders`（可省略）：三個資料夾的 ID（和 `Code.gs` 的 `FOLDERS` 一樣），加上 setup 印出的手冊資料夾 ID（`handbook`）與今日簡報檔 ID（`brief`）。填了之後其他 AI 的側欄才有「複製排程提示詞」，人資頁才有「打開今日簡報」。
+   - `hr`（可省略）：哪一位代理人兼任人資（`{ account, team }`），負責把手冊的修訂提議整併成新版（見 [使用說明](usage.md#4c-人資手冊回條公告可能重複)）。
+   - 名冊（`agents`）改了不用重新上傳技能：管理登入看板時會自動同步到 Drive，代理人從今日簡報讀名冊。
 2. 規劃頁：不需要的話，把 `js/plan.js` 改成只有一行 `window.AGENT_OFFICE_PLAN = null;`，「規劃」按鈕就會隱藏；
    要用的話，照原本的欄位改成你自己的內容。
 3. （可選）`CLAUDE.md` 是原作者的維護筆記，可以刪掉或改寫成你自己的。
 
 ## 5. 準備代理人技能
 
-1. 打開 `skills/cloud-chat-log/SKILL.md` 與 `skills/cloud-meeting/SKILL.md`，把裡面所有資料夾 ID 換成你的三個 ID
-   （搜尋原作者的 ID `1tQdylp4A4dEwwrIg02F_rXz_YQMlh0P9`、`1pnAenSepEr8SwEWr_nM6rozP-f73MJcp`、`1kkskSf6TDcHaAxDwv9M_ZDxgsBmYGMGm`）。
+1. 打開 `skills/cloud-chat-log/SKILL.md` 與 `skills/cloud-meeting/SKILL.md`，把裡面所有資料夾 ID 換成你的 ID
+   （搜尋原作者的 ID `1tQdylp4A4dEwwrIg02F_rXz_YQMlh0P9`、`1pnAenSepEr8SwEWr_nM6rozP-f73MJcp`、`1kkskSf6TDcHaAxDwv9M_ZDxgsBmYGMGm`，
+   手冊資料夾 `16G75z9krEA9TwVYiOzzC9qpNQXC13dvZ` 與今日簡報檔 `1NYsKCA902TBi90lt31-1ot6_-mhttnKS` 換成 setup 印出的兩個 ID）。
    範例裡的 `DofLab`、`DofGM` 換成你的 TEAM 名稱。
 2. 打包：每個技能一個 zip，zip 裡是資料夾（例如 `cloud-meeting/SKILL.md`）。
 3. 安裝到每個要參與的 Claude 帳號或組織：
    - Team／Enterprise 組織：組織設定 → Plugins & skills 上傳。
    - 個人帳號：在 Claude 設定的技能（Skills）頁面上傳。
-4. 每個帳號要連接 **Google Drive 連接器**，而且要能寫入那三個資料夾。
+4. 每個帳號要連接 **Google Drive 連接器**，而且要能寫入「雲端紀錄」資料夾與底下的子資料夾（會議室、指令、手冊），也讀得到今日簡報。
 5. 在每個帳號的個人偏好設定加一行 `雲端紀錄用：帳號 <這個帳號的 email>`，技能會用它當作身分。
 6. 設定排程：每小時執行一次，內容例如
 

@@ -1,8 +1,8 @@
 /**
  * 雲端紀錄看板的資料來源（Google Apps Script 網頁應用程式）。
  *
- * GET  ：以部署者本人的身分讀取三個 Drive 資料夾中的 JSON 檔（最近 FEED_DAYS 天），合併成一份 JSON 給看板。
- *        讀過的內容存在索引檔，之後只讀新增或改過的檔案；觸發器定時補新檔、每天封存舊檔（第一次部署後在編輯器執行 setup）。
+ * GET  ：以部署者本人的身分讀取四個 Drive 資料夾（雲端紀錄、會議室、指令、手冊）中的 JSON 檔（手冊以外只取最近 FEED_DAYS 天），合併成一份 JSON 給看板。
+ *        讀過的內容存在索引檔，之後只讀新增或改過的檔案；觸發器定時補新檔、更新「今日簡報」、每天封存舊檔（第一次部署後在編輯器執行 setup）。
  *        指令碼屬性有設 READ_KEY 時，GET 只回「公開精簡版」：沒有紀錄內容、會議發言、指令內文，email 換成雜湊碼。
  *        完整內容要用 POST {action:'read', key:READ_KEY（或 ADMIN_KEY）} 取得。沒設 READ_KEY 時 GET 回完整內容（舊行為）。
  * POST ：read 以外都是管理模式的寫入（發起會議、老師發言、下指令、核准指令、改 TEAM、移到垃圾桶），需要管理密碼。
@@ -14,13 +14,36 @@
 const FOLDERS = {
   records:  '1tQdylp4A4dEwwrIg02F_rXz_YQMlh0P9', // 雲端紀錄
   meetings: '1pnAenSepEr8SwEWr_nM6rozP-f73MJcp', // 雲端紀錄/會議室
-  commands: '1kkskSf6TDcHaAxDwv9M_ZDxgsBmYGMGm'  // 雲端紀錄/指令
+  commands: '1kkskSf6TDcHaAxDwv9M_ZDxgsBmYGMGm', // 雲端紀錄/指令
+  handbook: '16G75z9krEA9TwVYiOzzC9qpNQXC13dvZ'  // 雲端紀錄/手冊（人資：手冊、回條、修訂提議、公告、自我介紹、名冊；空白時 setup() 自動建立）
 };
-const FEED_DAYS = 30;      // 看板只顯示最近 N 天內更新過的檔案
-const ARCHIVE_DAYS = 45;   // 超過 N 天沒有更新、整組都結束的檔案，每天凌晨搬到「雲端紀錄/封存/年-月/」（不刪除）
+// 今日簡報（雲端紀錄/手冊/今日簡報.md）：代理人每次開工先讀。maintain 每 10 分鐘檢查，內容有變才覆寫。空白時自動建立。
+const BRIEF_FILE = '1NYsKCA902TBi90lt31-1ot6_-mhttnKS';
+const FEED_DAYS = 30;      // 看板只顯示最近 N 天內更新過的檔案（手冊資料夾例外：生效的手冊可能很久以前寫的，全部保留）
+const ARCHIVE_DAYS = 45;   // 超過 N 天沒有更新、整組都結束的檔案，每天凌晨搬到「雲端紀錄/封存/年-月/」（不刪除；手冊資料夾不封存）
 const FEED_TTL = 60;       // 整份回應快取秒數；索引超過這個秒數沒更新，下一次讀取會先補新檔
-const SYS_FOLDER = '_看板系統', INDEX_NAME = '看板索引.json', ARCHIVE_FOLDER = '封存';
-const DIR_ZH = { records: '雲端紀錄', meetings: '會議室', commands: '指令' };
+const SYS_FOLDER = '_看板系統', INDEX_NAME = '看板索引.json', ARCHIVE_FOLDER = '封存', HANDBOOK_FOLDER = '手冊', BRIEF_NAME = '今日簡報.md';
+const DIR_ZH = { records: '雲端紀錄', meetings: '會議室', commands: '指令', handbook: '手冊' };
+// 人資（2026-12-13）：四份必讀手冊。boss、rules 的新版要老師在看板核准才生效；research、teaching 由人資整併後直接生效（老師可以退回）。
+// 這裡沒列到的手冊（人資之後新增的）預設要核准、不算必讀。
+const HANDBOOK_DOCS = [
+  { doc: 'boss', title: '老闆是誰（總覽）', approval: true, required: true },
+  { doc: 'research', title: '研究與實績', approval: false, required: true },
+  { doc: 'teaching', title: '教學', approval: false, required: true },
+  { doc: 'rules', title: '工作偏好與協作規則', approval: true, required: true }
+];
+const TEACHER_ = { account: 'teacher', team: 'HUMAN', name: '劉老師' };
+const DUP_DAYS = 7, DUP_MIN = 0.5;   // 可能重複：最近 7 天、主題相似度（字的兩兩組合 Jaccard）≥ 0.5、不同代理人
+// 資料夾 ID：FOLDERS 沒填的（別人自架時的手冊資料夾）在雲端紀錄底下找同名資料夾，沒有就建立，ID 記在指令碼屬性
+function folderId_(name) {
+  if (FOLDERS[name]) return FOLDERS[name];
+  if (name !== 'handbook') throw new Error('沒有設定資料夾：' + name);
+  const props = PropertiesService.getScriptProperties(), id = props.getProperty('HANDBOOK_ID');
+  if (id) return id;
+  const f = getOrCreateFolder_(DriveApp.getFolderById(FOLDERS.records), HANDBOOK_FOLDER);
+  props.setProperty('HANDBOOK_ID', f.getId());
+  return f.getId();
+}
 // 2026-11-06：資料夾檔案變多後，舊做法每次都逐一打開所有檔案，讀一次要 5 分鐘以上。
 // 改成「索引」：讀過的檔案內容存在 雲端紀錄/_看板系統/看板索引.json，之後只讀新增或改過的檔案；
 // 觸發器每 10 分鐘補新檔、每小時完整比對一次（清掉刪除或搬走的檔案），每天凌晨封存舊檔。安裝方式見 setup()。
@@ -96,6 +119,8 @@ function publicFeed_(feed) {
 
 // ---------------------------------------------------------------- 索引
 // 索引格式：{ v, updated（毫秒）, lastFull, partial, files: { 檔案ID: { k: 資料夾, t: 檔名, m: 更新時間（毫秒）, d: 內容 } } }
+// v 改了（例如 2026-12-13 多了手冊資料夾）就做一次完整比對，把新資料夾裡原本就有的檔案補進來
+const IDX_V = 2;
 function getOrCreateFolder_(parent, name) { const it = parent.getFoldersByName(name); return it.hasNext() ? it.next() : parent.createFolder(name); }
 function sysFolder_() {
   const props = PropertiesService.getScriptProperties(), id = props.getProperty('SYS_FOLDER_ID');
@@ -106,11 +131,12 @@ function sysFolder_() {
 }
 function indexFile_() { const it = sysFolder_().getFilesByName(INDEX_NAME); return it.hasNext() ? it.next() : null; }
 function loadIndex_(cache) {
+  const upgrade = idx => { if (idx.v !== IDX_V) { idx.v = IDX_V; idx.lastFull = 0; } return idx; };
   const c = getChunked_(cache, 'idx');
-  if (c) { try { return JSON.parse(c); } catch (e) { /* 壞掉就從 Drive 讀 */ } }
+  if (c) { try { return upgrade(JSON.parse(c)); } catch (e) { /* 壞掉就從 Drive 讀 */ } }
   const f = indexFile_();
-  if (f) { try { const idx = JSON.parse(f.getBlob().getDataAsString('UTF-8')); if (idx && idx.files) return idx; } catch (e) { /* 重建 */ } }
-  return { v: 1, updated: 0, lastFull: 0, partial: false, files: {} };
+  if (f) { try { const idx = JSON.parse(f.getBlob().getDataAsString('UTF-8')); if (idx && idx.files) return upgrade(idx); } catch (e) { /* 重建 */ } }
+  return { v: IDX_V, updated: 0, lastFull: 0, partial: false, files: {} };
 }
 function saveIndex_(cache, idx) {
   const text = JSON.stringify(idx), f = indexFile_();
@@ -121,14 +147,14 @@ function saveIndex_(cache, idx) {
 // 時間到了（deadline）就先停，標記 partial，下次接著做。
 // 建索引用的鎖：和寫入用的 ScriptLock 分開，建索引（可能好幾分鐘）時看板照樣可以發起會議、下指令。
 const idxLock_ = () => LockService.getUserLock();
-const SCAN_ORDER = ['meetings', 'commands', 'records'];   // 會議與指令先建（檔案少、看板最需要），工作紀錄最後
+const SCAN_ORDER = ['meetings', 'commands', 'handbook', 'records'];   // 會議、指令、手冊先建（檔案少、看板最需要），工作紀錄最後
 function refreshIndex_(idx, full, deadline) {
   const now = Date.now(), since = now - FEED_DAYS * 86400000, seen = {};
   const q = full || !idx.updated ? null : 'modifiedDate > "' + new Date(idx.updated - 120000).toISOString() + '"';   // 重疊 2 分鐘，避免漏檔
   let partial = false;
   scan:
   for (const name of SCAN_ORDER) {
-    const folder = DriveApp.getFolderById(FOLDERS[name]);
+    const folder = DriveApp.getFolderById(folderId_(name)), keepAll = name === 'handbook';   // 手冊資料夾不受 FEED_DAYS 限制
     const it = q ? folder.searchFiles(q + ' and trashed = false') : folder.getFiles();
     while (it.hasNext()) {
       if (Date.now() > deadline) { partial = true; break scan; }
@@ -137,7 +163,7 @@ function refreshIndex_(idx, full, deadline) {
       if (f.isTrashed()) continue;
       seen[id] = 1;
       const m = f.getLastUpdated().getTime(), cur = idx.files[id];
-      if (m < since) { delete idx.files[id]; continue; }
+      if (m < since && !keepAll) { delete idx.files[id]; continue; }
       if (cur && cur.m === m && cur.k === name) continue;
       let d = null;
       try { d = JSON.parse(f.getBlob().getDataAsString('UTF-8').replace(/^\uFEFF/, '')); } catch (e) { d = null; }
@@ -145,7 +171,7 @@ function refreshIndex_(idx, full, deadline) {
     }
   }
   if (full && !partial) { for (const id in idx.files) if (!seen[id]) delete idx.files[id]; idx.lastFull = now; }
-  for (const id in idx.files) if (idx.files[id].m < since) delete idx.files[id];
+  for (const id in idx.files) if (idx.files[id].m < since && idx.files[id].k !== 'handbook') delete idx.files[id];
   for (const id of trashedIds_()) delete idx.files[id];
   idx.partial = partial;
   if (!partial) idx.updated = now;   // 記「開始掃」的時間：掃描途中新增的檔案，下次補新檔時一定找得到；沒做完就不前進
@@ -171,13 +197,261 @@ function currentIndex_(cache) {
 function trashedIds_() { const t = CacheService.getScriptCache().get('trashed'); return t ? t.split(',') : []; }
 function noteTrashed_(ids) { if (!ids.length) return; const all = trashedIds_().concat(ids).slice(-500); CacheService.getScriptCache().put('trashed', all.join(','), 21600); }
 function feedFromIndex_(idx) {
-  const feed = { generated: new Date(idx.updated || Date.now()).toISOString(), records: [], meetings: [], commands: [] };
+  const feed = { generated: new Date(idx.updated || Date.now()).toISOString(), records: [], meetings: [], commands: [], handbook: [] };
   const gone = {}; for (const id of trashedIds_()) gone[id] = 1;
   for (const id in idx.files) {
     const e = idx.files[id];
     if (feed[e.k] && !gone[id]) feed[e.k].push({ id: id, title: e.t, modified: new Date(e.m).toISOString(), data: e.d });
   }
+  // 人資：舊版手冊只留目錄資料（內容很長，看板只需要生效版、待核准版與最近幾版的內文）；可能重複的工作也在這裡算好
+  const now = Date.now(), hb = handbookState_(feed, now);
+  feed.handbook = feed.handbook.map(f => !f.data || f.data.type !== 'handbook' || hb.keep[f.id] ? f
+    : { id: f.id, title: f.title, modified: f.modified, data: Object.assign({}, f.data, { body: '', trimmed: true }) });
+  feed.handbook_docs = HANDBOOK_DOCS;
+  feed.dups = dupsOf_(feed, hb, now);
+  feed.roster_hash = hb.roster ? String(hb.roster.hash || '') : '';
+  const bid = BRIEF_FILE || PropertiesService.getScriptProperties().getProperty('BRIEF_ID');
+  feed.brief = bid ? 'https://drive.google.com/file/d/' + bid + '/view' : '';
   return feed;
+}
+
+// ---------------------------------------------------------------- 人資：手冊、回條、修訂提議、公告、自我介紹、名冊（2026-12-13）
+// 下面幾個函式只用 feed 的資料計算，不碰 Drive（看板的 app.js 用同樣的規則顯示）。
+const ts14_ = s => { const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(String(s || '').trim()); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 8, +m[5], +m[6]) : NaN; };
+const teamKey_ = t => String(t || '').replace(/^(?:(?:team|personal)\s+|個人\s*)/i, '').trim().toLowerCase() || '—';
+const pkey_ = p => p && typeof p === 'object' ? String(p.account || '').trim().toLowerCase() + '|' + teamKey_(p.team) : '';
+const isTeacher_ = p => !!p && (p.team === 'HUMAN' || p.account === 'teacher');
+const docInfo_ = doc => HANDBOOK_DOCS.filter(d => d.doc === doc)[0] || { doc: doc, title: doc, approval: true, required: false };
+function handbookState_(feed, now) {
+  const versions = {}, approvals = {}, receipts = [], proposals = [], announcements = [], intros = {}, decisions = [], keep = {};
+  let roster = null;
+  for (const f of feed.handbook || []) {
+    const o = f.data; if (!o || typeof o !== 'object') continue;
+    const t = ts14_(o.time) || Date.parse(f.modified) || 0;
+    if (o.type === 'handbook' && o.doc && Number(o.version) > 0) (versions[o.doc] = versions[o.doc] || []).push({ id: f.id, title: f.title, doc: o.doc, version: Number(o.version), t: t, by: o.by || null, o: o });
+    else if (o.type === 'handbook_approval' && o.doc) { const k = o.doc + '|' + Number(o.version); if (!approvals[k] || approvals[k].t <= t) approvals[k] = { decision: o.decision, note: o.note || '', t: t }; }
+    else if (o.type === 'handbook_receipt' && o.doc) receipts.push({ doc: o.doc, version: Number(o.version) || 0, key: pkey_(o.by), by: o.by, t: t, note: o.note || '' });
+    else if (o.type === 'handbook_proposal' && o.doc) proposals.push({ id: String(o.proposal_id || f.id), fileId: f.id, doc: o.doc, from: o.from || null, key: pkey_(o.from), t: t, o: o });
+    else if (o.type === 'announcement' && o.text) { const until = t + Math.max(1, Number(o.days) || 7) * 86400000; if (until > now) announcements.push({ id: f.id, text: o.text, t: t, until: until }); }
+    else if (o.type === 'intro' && o.by) { const k = pkey_(o.by); if (!intros[k] || intros[k].t <= t) intros[k] = { t: t, o: o }; }
+    else if (o.type === 'dup_decision') decisions.push({ t: t, o: o });
+    else if (o.type === 'roster' && Array.isArray(o.agents) && (!roster || roster.t <= t)) roster = Object.assign({ t: t }, o);
+  }
+  const docKeys = HANDBOOK_DOCS.map(d => d.doc).concat(Object.keys(versions).filter(k => !HANDBOOK_DOCS.some(d => d.doc === k)));
+  const docs = docKeys.map(doc => {
+    const info = docInfo_(doc), list = (versions[doc] || []).sort((a, b) => a.version - b.version || a.t - b.t);
+    for (const v of list) {
+      const ap = approvals[doc + '|' + v.version] || null;
+      v.decision = ap ? ap.decision : null; v.note = ap ? ap.note : ''; v.decidedAt = ap ? ap.t : 0;
+      v.status = isTeacher_(v.by) ? 'teacher' : ap && ap.decision === 'rejected' ? 'rejected' : info.approval ? (ap && ap.decision === 'approved' ? 'approved' : 'pending') : 'auto';
+    }
+    let eff = null; for (const v of list) if (['teacher', 'approved', 'auto'].indexOf(v.status) >= 0) eff = v;
+    for (const v of list) if (v.status === 'pending' && eff && v.version <= eff.version) v.status = 'superseded';
+    const pending = list.filter(v => v.status === 'pending');
+    list.slice(-2).concat(eff ? [eff] : [], pending).forEach(v => { keep[v.id] = 1; });
+    return { doc: doc, title: (eff && eff.o.title) || info.title, approval: info.approval, required: info.required, versions: list, effective: eff, pending: pending,
+      rejected: list.filter(v => v.status === 'rejected') };
+  });
+  // 修訂提議的狀態：被哪一版併入或不採用（被退回的版本不算，提議回到待整併）
+  const handled = {};
+  for (const d of docs) for (const v of d.versions) {
+    if (v.status === 'rejected' || v.status === 'superseded') continue;
+    for (const id of v.o.merged || []) handled[id] = { state: 'merged', version: v.version, pending: v.status === 'pending' };
+    for (const x of v.o.declined || []) if (x && x.id) handled[x.id] = { state: 'declined', version: v.version, reason: x.reason || '' };
+  }
+  for (const p of proposals) { const h = handled[p.id]; p.state = h ? h.state : 'pending'; p.version = h ? h.version : 0; p.reason = h ? h.reason || '' : ''; p.inPending = !!(h && h.pending); }
+  announcements.sort((a, b) => b.t - a.t);
+  return { docs: docs, receipts: receipts, proposals: proposals, announcements: announcements, intros: intros, decisions: decisions, roster: roster, keep: keep };
+}
+// 主題相似度：去掉標點空白後，字的兩兩組合（bigram）的 Jaccard
+const normTopic_ = s => String(s || '').toLowerCase().replace(/【[^】]*】/g, '').replace(/[^0-9a-z぀-ヿ㐀-鿿가-힯豈-﫿]/g, '');
+const grams_ = s => { const g = {}; for (let i = 0; i < s.length - 1; i++) g[s.slice(i, i + 2)] = 1; return g; };
+function jac_(a, b) { let n = 0, u = 0; for (const k in a) { u++; if (b[k]) n++; } for (const k in b) if (!a[k]) u++; return u ? n / u : 0; }
+const simTopic_ = (x, y) => { const a = normTopic_(x), b = normTopic_(y); return a.length < 2 || b.length < 2 ? 0 : a === b ? 1 : jac_(grams_(a), grams_(b)); };
+// 每小時「雲端會議」排程寫的紀錄（會議發言、處理指令）與指令、會議帶來的工作不算：那是分派好的，不是各自重複開工（和 app.js 的 isMeetWork 一致）
+const MEET_WORK_ = /會議發言|會議結論|雲端會議|檢查會議室|檢查指令|主持會議|^(完成|處理|回報|執行)指令/;
+const meetWork_ = o => { const r = o.refs && typeof o.refs === 'object' ? o.refs : {};
+  return MEET_WORK_.test(String(o.topic || '')) || /^(排程)?(檢查|參加)會議室/.test(String(o.content || '')) || !!(r.meeting_id || r.command_id); };
+function dupsOf_(feed, hb, now) {
+  const since = now - DUP_DAYS * 86400000, by = {};
+  for (const f of feed.records || []) {
+    const o = f.data; if (!o || typeof o !== 'object') continue;
+    const acc = String(o.account || o.email || o['帳號'] || '').trim().toLowerCase(), team = o.team || o.TEAM || o.Team || o['所屬'] || '', tk = teamKey_(team);
+    if (!acc || tk === '—' || meetWork_(o)) continue;
+    const t = ts14_(o.last_time || o.time) || Date.parse(f.modified) || 0; if (t < since) continue;
+    const topic = String(o.topic || o['主題'] || '').trim(), norm = normTopic_(topic); if (norm.length < 4) continue;
+    const k = acc + '|' + tk, list = by[k] = by[k] || [], pid = String((o.refs && o.refs.project_id) || o.project_id || '');
+    const hit = list.filter(x => x.norm === norm)[0];
+    if (hit) { hit.first = Math.min(hit.first, t); hit.last = Math.max(hit.last, t); if (pid) hit.pids[pid] = 1; continue; }
+    list.push({ key: k, account: acc, team: String(team).trim(), topic: topic, norm: norm, g: grams_(norm), first: t, last: t, pids: pid ? { [pid]: 1 } : {} });
+  }
+  // 老師判定過的同一對人、相似主題（不是重複，或已指定負責人）就不再列出
+  const decided = (x, y) => hb.decisions.some(d => { const a = d.o.a || {}, b = d.o.b || {};
+    const same = (s, r) => pkey_(s) === r.key && simTopic_(s.topic, r.topic) >= DUP_MIN;
+    return (same(a, x) && same(b, y)) || (same(a, y) && same(b, x)); });
+  const keys = Object.keys(by), best = {};
+  for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) {
+    for (const x of by[keys[i]]) for (const y of by[keys[j]]) {
+      const s = x.norm === y.norm ? 1 : jac_(x.g, y.g); if (s < DUP_MIN) continue;
+      if (Object.keys(x.pids).some(p => y.pids[p])) continue;   // 同一個專案的成員，本來就一起做
+      if (decided(x, y)) continue;
+      const pair = keys[i] + '~' + keys[j];
+      if (!best[pair] || best[pair].score < s) {
+        const [a, b] = x.first <= y.first ? [x, y] : [y, x];   // a 是先開始的人
+        const side = r => ({ account: r.account, team: r.team, topic: r.topic, first: fmt14_(new Date(r.first)), last: fmt14_(new Date(r.last)) });
+        best[pair] = { a: side(a), b: side(b), score: Math.round(s * 100) / 100 };
+      }
+    }
+  }
+  return Object.keys(best).map(k => best[k]).sort((p, q) => q.score - p.score || (q.b.last > p.b.last ? 1 : -1)).slice(0, 12);
+}
+
+// ---------------------------------------------------------------- 今日簡報（代理人開工先讀的一份 Markdown）
+const STAGE_ZH_ = { in_progress: '進行中', plan: '方案', draft: '草稿', delivered: '已交付', accepted: '已驗收', blocked: '卡住' };
+const ACK_ZH_ = { new: '還沒收到', received: '已收到', in_progress: '進行中', awaiting_approval: '等老師核准', blocked: '卡住' };
+const VST_ZH_ = { teacher: '老師寫的', approved: '老師核准', auto: '人資整併後生效' };
+// 手冊開頭的「## 重點」那一節（標題以「重點」開頭，第幾級都可以）：最多 8 條，放進每天的簡報，代理人每次開工都看得到
+function keyPoints_(body) {
+  const out = []; let on = false;
+  for (const ln of String(body || '').split('\n')) {
+    const h = /^\s*#{1,6}\s*(.*)$/.exec(ln);
+    if (h) { if (on) break; on = /^重點/.test(h[1].trim()); continue; }
+    const li = on && /^\s*(?:[-*+]|\d+[.)])\s+(.*\S)/.exec(ln);
+    if (li) out.push(li[1].length > 120 ? li[1].slice(0, 119) + '…' : li[1]);
+  }
+  return out.slice(0, 8);
+}
+function briefText_(feed, now) {
+  const hb = handbookState_(feed, now), R = hb.roster, dismiss = R && R.dismiss_days != null ? Number(R.dismiss_days) : 14;
+  const day = t => Utilities.formatDate(new Date(t), TZ, 'MM/dd');
+  const ago = t => { const h = (now - t) / 3600000; return !t ? '沒有紀錄' : h < 1 ? '1 小時內' : h < 24 ? Math.floor(h) + ' 小時前' : Math.floor(h / 24) + ' 天前'; };
+  // 名冊：看板同步的 config.js（暱稱、負責、其他 AI、不顯示）；還沒同步時用紀錄裡出現過的帳號
+  const people = {}, act = {};
+  const touch = (p, t) => { const k = pkey_(p); if (k && !isTeacher_(p) && t > (act[k] || 0)) act[k] = t; };
+  for (const f of feed.records || []) { const o = f.data; if (o && (o.account || o.email)) touch({ account: o.account || o.email, team: o.team || o.TEAM || o.Team || o['所屬'] }, ts14_(o.last_time || o.time) || Date.parse(f.modified) || 0); }
+  for (const f of feed.commands || []) { const o = f.data; if (o && o.type === 'ack') touch(o.by, ts14_(o.time)); }
+  for (const f of feed.meetings || []) { const o = f.data; if (o && o.type === 'message') touch(o.from, ts14_(o.time)); }
+  if (R) for (const x of R.agents) people[pkey_(x)] = x;
+  else for (const k in act) if (k.split('|')[1] !== '—') people[k] = { name: k.split('@')[0], account: k.split('|')[0], team: k.split('|')[1] };
+  const nameOf = p => { const x = people[pkey_(p)]; return isTeacher_(p) ? '老師' : x ? x.name : String((p && p.account) || '').split('@')[0] || '—'; };
+  const hidden = [], here = [];
+  for (const k in people) { const x = people[k]; (x.hide || (!x.keep && dismiss > 0 && now - (act[k] || 0) > dismiss * 86400000) ? hidden : here).push(Object.assign({ key: k }, x)); }
+  const L = ['# 今日簡報（雲端辦公室）', '內容更新：' + Utilities.formatDate(new Date(now), TZ, 'yyyy-MM-dd HH:mm') + '（台北時間）', '',
+    '這份由看板的 Apps Script 自動產生，每 10 分鐘檢查一次。只能讀，不要修改，也不要在這裡回覆。',
+    '開工時照「雲端會議」技能〈開工〉的步驟：看公告 → 照各手冊的「重點」工作 → 讀還沒讀的手冊並留回條 → 開新工作前看工作地圖。找自己時用 account＋team 對照。', ''];
+  L.push('## 公告');
+  if (!hb.announcements.length) L.push('目前沒有公告。');
+  for (const a of hb.announcements) L.push('- ' + day(a.t) + ' 老師：' + String(a.text).replace(/\s*\n\s*/g, ' ') + '（到 ' + day(a.until) + '）');
+  L.push('', '## 手冊');
+  L.push(R && R.hr ? '人資：' + nameOf(R.hr) + '（' + R.hr.account + '｜' + R.hr.team + '）兼任，負責把修訂提議整併成新版。' : '人資：還沒指定（老師在 config.js 填 hr，再登入看板一次）。');
+  hb.docs.forEach((d, i) => {
+    const e = d.effective, tag = (d.required ? '必讀' : '選讀') + '・' + (d.approval ? '新版要老師核准' : '人資整併後直接生效');
+    if (!e) L.push((i + 1) + '. 《' + d.title + '》（doc：' + d.doc + '）還沒有生效的版本（' + tag + '）');
+    else {
+      L.push((i + 1) + '. 《' + d.title + '》（doc：' + d.doc + '）目前 v' + e.version + '，' + day(e.t) + ' ' + VST_ZH_[e.status] + '｜檔案 ID：' + e.id + '｜' + tag);
+      const kp = keyPoints_(e.o.body); if (kp.length) { L.push('   重點（每次工作都照著做）：'); for (const k of kp) L.push('   - ' + k); }
+      const ch = (e.o.changes || []).slice(0, 3).map(String); if (ch.length) L.push('   這一版改了：' + ch.join('；'));
+    }
+    for (const v of d.pending) L.push('   v' + v.version + ' 已送出，等老師核准：還沒生效' + (e ? '，先照 v' + e.version + ' 做' : '') + '。');
+    const last = d.versions[d.versions.length - 1];
+    if (last && last.status === 'rejected') L.push('   老師' + (d.approval ? '不核准' : '退回') + ' v' + last.version + '：' + (last.note || '（沒寫原因）') + '（人資下一版要處理）');
+  });
+  const pend = {}; for (const p of hb.proposals) if (p.state === 'pending') pend[p.doc] = (pend[p.doc] || 0) + 1;
+  const pk = Object.keys(pend);
+  L.push(pk.length ? '等人資整併的修訂提議：' + pk.map(k => k + ' ' + pend[k] + ' 則').join('、') + '。' : '目前沒有等整併的修訂提議。');
+  L.push('', '## 還沒讀的人（讀完一份就在手冊資料夾留一份回條）');
+  const effs = hb.docs.filter(d => d.required && d.effective), done = [];
+  for (const x of here) {
+    const miss = effs.filter(d => !hb.receipts.some(r => r.key === x.key && r.doc === d.doc && r.version === d.effective.version));
+    if (miss.length) L.push('- ' + x.name + '｜' + x.account + '｜' + x.team + '：' + miss.map(d => '《' + d.title + '》v' + d.effective.version).join('、'));
+    else if (effs.length) done.push(x.name);
+  }
+  if (!effs.length) L.push('目前還沒有生效的必讀手冊。');
+  else if (done.length) L.push('全部讀完：' + done.join('、'));
+  const noIntro = here.filter(x => !hb.intros[x.key]).map(x => x.name);
+  if (noIntro.length) L.push('還沒寫自我介紹（手冊資料夾「自我介紹_…json」，寫一次就好）：' + noIntro.join('、'));
+  L.push('', '## 名冊與分工（直接交辦時 account 與 team 從這裡原樣複製）');
+  for (const x of here) {
+    const it = hb.intros[x.key], tools = it && it.o.tools ? '｜專長與工具：' + String(it.o.tools).slice(0, 80) : '';
+    const dev = /^dev$/i.test(String(x.team)) ? '｜只接受老師的指令，不要派給他' : '';
+    L.push('- ' + x.name + '｜' + x.account + '｜' + x.team + '｜負責：' + (x.role || '（未定）') + tools + (x.ext ? '｜其他 AI' : '') + dev + '｜最近消息：' + ago(act[x.key]));
+  }
+  if (hidden.length) L.push('不在辦公室（設定為不顯示或超過 ' + dismiss + ' 天沒有消息，不要派給他們）：' + hidden.map(x => x.name).join('、'));
+  // 工作地圖
+  L.push('', '## 工作地圖（開新工作前先看，避免和別人重複）', '### 還沒結束的指令');
+  const cm = {};
+  for (const f of feed.commands || []) { const o = f.data; if (!o || !o.command_id) continue; const c = cm[o.command_id] = cm[o.command_id] || { acks: [] };
+    if (o.type === 'command') c.cmd = o; else if (o.type === 'ack') c.acks.push(o); else if (o.type === 'cancel') c.cancel = true; }
+  const open = Object.keys(cm).map(id => cm[id]).filter(c => c.cmd && !c.cancel).map(c => {
+    c.acks.sort((a, b) => String(a.time).localeCompare(String(b.time))); const last = c.acks[c.acks.length - 1];
+    c.status = last ? last.status : 'new'; c.t = ts14_(c.cmd.created) || 0; return c; })
+    .filter(c => ['done', 'declined'].indexOf(c.status) < 0).sort((a, b) => b.t - a.t);
+  if (!open.length) L.push('目前沒有。');
+  for (const c of open.slice(0, 20)) { const fr = c.cmd.from;
+    L.push('- ' + c.cmd.command_id + '「' + (c.cmd.title || '') + '」→ ' + nameOf(c.cmd.to) + '（' + (ACK_ZH_[c.status] || c.status) + '，' + day(c.t) + ' 派出' + (fr && typeof fr === 'object' && !isTeacher_(fr) ? '，由 ' + nameOf(fr) + ' 交辦' : '') + '）'); }
+  if (open.length > 20) L.push('（另有 ' + (open.length - 20) + ' 條較舊的）');
+  L.push('### 最近 ' + DUP_DAYS + ' 天各人自己開的工作（不含指令、會議）');
+  const since = now - DUP_DAYS * 86400000, mine = {};
+  for (const f of feed.records || []) { const o = f.data; if (!o || meetWork_(o)) continue;
+    const t = ts14_(o.last_time || o.time) || Date.parse(f.modified) || 0, k = pkey_({ account: o.account || o.email, team: o.team || o.TEAM || o.Team || o['所屬'] });
+    if (t < since || !people[k] || !String(o.topic || '').trim()) continue;
+    const list = mine[k] = mine[k] || [], n = normTopic_(o.topic), hit = list.filter(x => x.n === n)[0];
+    if (hit) { if (t > hit.t) { hit.t = t; hit.stage = o.stage; } } else list.push({ n: n, topic: String(o.topic).trim(), t: t, stage: o.stage }); }
+  let any = false;
+  for (const x of here) { const list = (mine[x.key] || []).sort((a, b) => b.t - a.t).slice(0, 3); if (!list.length) continue; any = true;
+    L.push('- ' + x.name + '：' + list.map(r => r.topic + '（' + day(r.t) + (STAGE_ZH_[r.stage] ? '・' + STAGE_ZH_[r.stage] : '') + '）').join('、')); }
+  if (!any) L.push('目前沒有。');
+  L.push('### 可能重複（等老師判定；判定前雙方先不要擴大範圍）');
+  const dups = feed.dups || dupsOf_(feed, hb, now);
+  if (!dups.length) L.push('目前沒有。');
+  for (const d of dups.slice(0, 8)) L.push('- ' + nameOf(d.a) + '「' + d.a.topic + '」（' + day(ts14_(d.a.first)) + ' 開始）↔ ' + nameOf(d.b) + '「' + d.b.topic + '」（' + day(ts14_(d.b.first)) + ' 開始）');
+  L.push('### 老師已指定負責人（其他人不要再開這些主題，已經做的交給負責人）');
+  const owners = hb.decisions.filter(d => d.o.decision === 'owner' && d.o.owner && now - d.t < 30 * 86400000).sort((a, b) => b.t - a.t);
+  if (!owners.length) L.push('目前沒有。');
+  for (const d of owners.slice(0, 10)) { const o = d.o, mineSide = pkey_(o.owner) === pkey_(o.a) ? o.a : o.b, other = mineSide === o.a ? o.b : o.a;
+    L.push('- 「' + mineSide.topic + '」由 ' + nameOf(o.owner) + ' 負責（' + day(d.t) + '；' + nameOf(other) + ' 交接' + (o.command_id ? '，指令 ' + o.command_id : '') + '）'); }
+  // 給人資：每份手冊下一版的版號、要處理的退回、等整併的修訂提議（附檔案 ID，人資直接讀）
+  const hrKey = R && R.hr ? pkey_(R.hr) : '', ymd = t => Utilities.formatDate(new Date(t), TZ, 'yyyyMMdd');
+  L.push('', '## 給人資' + (hrKey ? '（' + nameOf(R.hr) + '；其他人不用看）' : ''));
+  if (!hrKey) L.push('還沒指定人資。');
+  else {
+    L.push('照「雲端會議」技能〈人資〉的步驟整併：每份手冊每天最多出一版、寫全文；要老師核准的手冊有一版在等核准時，先不要出新版。');
+    for (const d of hb.docs) {
+      const max = d.versions.reduce((m, v) => Math.max(m, v.version), 0), last = d.versions[d.versions.length - 1], notes = [];
+      const props = hb.proposals.filter(p => p.doc === d.doc && p.state === 'pending').sort((a, b) => a.t - b.t);
+      if (d.pending.length) notes.push('v' + d.pending.map(v => v.version).join('、v') + ' 等老師核准中，先不要出新版');
+      else if (d.versions.some(v => pkey_(v.by) === hrKey && ymd(v.t) === ymd(now))) notes.push('今天已經出過一版，明天再整併');
+      if (last && last.status === 'rejected') notes.push('老師' + (d.approval ? '不核准' : '退回') + ' v' + last.version + '（檔案 ID ' + last.id + '）：「' + (last.note || '沒寫原因') + '」，下一版要處理');
+      if (!props.length && !notes.length) { L.push('- 《' + d.title + '》（' + d.doc + '）：沒有要整併的。'); continue; }
+      L.push('- 《' + d.title + '》（' + d.doc + '）：下一版 v' + (max + 1) + (notes.length ? '；' + notes.join('；') : '') + (props.length ? '；等整併的修訂提議 ' + props.length + ' 則：' : '。'));
+      for (const p of props.slice(0, 10)) L.push('  - ' + p.id + '｜檔案 ID ' + p.fileId + '｜' + (p.o.kind || '') + '｜' + (p.o.source || '') + '｜' + nameOf(p.from));
+      if (props.length > 10) L.push('  - （另有 ' + (props.length - 10) + ' 則，下一版再處理）');
+    }
+    const known = {}; for (const d of hb.docs) known[d.doc] = 1;
+    const odd = hb.proposals.filter(p => p.state === 'pending' && !known[p.doc]);
+    if (odd.length) L.push('- doc 代號不對的修訂提議（看內容併進對的手冊，或寫進那一版的 declined）：');
+    for (const p of odd.slice(0, 10)) L.push('  - ' + p.id + '｜檔案 ID ' + p.fileId + '｜doc：' + p.doc + '｜' + nameOf(p.from));
+  }
+  return L.join('\n') + '\n';
+}
+// 簡報檔：BRIEF_FILE（沒填就在手冊資料夾找「今日簡報.md」，沒有就建立）
+function briefFile_() {
+  const props = PropertiesService.getScriptProperties(), id = BRIEF_FILE || props.getProperty('BRIEF_ID');
+  if (id) { try { const f = DriveApp.getFileById(id); if (!f.isTrashed()) return f; } catch (e) { /* 找不到就重建 */ } }
+  const folder = DriveApp.getFolderById(folderId_('handbook')), it = folder.getFilesByName(BRIEF_NAME);
+  const f = it.hasNext() ? it.next() : folder.createFile(BRIEF_NAME, '# 今日簡報（雲端辦公室）\n', 'text/markdown');
+  props.setProperty('BRIEF_ID', f.getId());
+  return f;
+}
+// 內容（不算「內容更新」那一行）有變才覆寫，代理人看到的更新時間就是內容真的變的時間
+function writeBrief_(feed) {
+  const text = briefText_(feed, Date.now()), body = text.split('\n').slice(2).join('\n');
+  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, body, Utilities.Charset.UTF_8));
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('BRIEF_HASH') === hash) return false;
+  briefFile_().setContent(text);
+  props.setProperty('BRIEF_HASH', hash);
+  return true;
 }
 
 // ---------------------------------------------------------------- 排程（setup() 安裝）
@@ -187,24 +461,29 @@ function setup() {
   for (const t of ScriptApp.getProjectTriggers()) if (['maintain', 'archiveOld'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
   ScriptApp.newTrigger('maintain').timeBased().everyMinutes(10).create();
   ScriptApp.newTrigger('archiveOld').timeBased().atHour(3).everyDays(1).inTimezone(TZ).create();
-  maintain();
+  const brief = briefFile_();   // 手冊資料夾與今日簡報檔（沒有就建立）
+  PropertiesService.getScriptProperties().deleteProperty('BRIEF_HASH');   // 重寫一次簡報
+  maintain_(true);
   const idx = loadIndex_(CacheService.getScriptCache());
   Logger.log('觸發器已安裝；索引目前 ' + Object.keys(idx.files).length + ' 個檔案' + (idx.partial ? '（還沒建完，10 分鐘內觸發器會接著做）' : '，已建好'));
+  Logger.log('手冊資料夾 ID：' + folderId_('handbook') + '；今日簡報檔 ID：' + brief.getId() + '（自架時填進 config.js 的 folders.handbook、folders.brief 與兩份技能）');
 }
-// 每 10 分鐘：補新檔；每小時（或上次沒做完時）完整比對一次。
-function maintain() {
+// 每 10 分鐘：補新檔、更新今日簡報；每小時（或上次沒做完時）完整比對一次。觸發器呼叫時第一個參數是事件物件，所以另外包一層。
+function maintain() { maintain_(false); }
+function maintain_(forceFull) {
   const cache = CacheService.getScriptCache(), lock = idxLock_();
   if (!lock.tryLock(30000)) return;
   try {
     const idx = loadIndex_(cache);
-    const full = !idx.lastFull || idx.partial || Date.now() - idx.lastFull > 3600000;
-    refreshIndex_(idx, full, Date.now() + 270000);
+    const full = forceFull === true || !idx.lastFull || idx.partial || Date.now() - idx.lastFull > 3600000;
+    refreshIndex_(idx, full, Date.now() + 240000);
     saveIndex_(cache, idx);
     clearFeed_();
+    if (!idx.partial) { try { writeBrief_(feedFromIndex_(idx)); } catch (e) { Logger.log('今日簡報更新失敗：' + e); } }
   } finally { lock.releaseLock(); }
 }
 // 每天凌晨：同一組（同一場會議、同一條指令、同一個專案或請求；工作紀錄一筆一組）最後更新超過 ARCHIVE_DAYS 天，
-// 整組搬到「雲端紀錄/封存/年-月/<資料夾>」。只搬不刪，搬不動的（例如不是你擁有的檔案）留在原處。
+// 整組搬到「雲端紀錄/封存/年-月/<資料夾>」。只搬不刪，搬不動的（例如不是你擁有的檔案）留在原處。手冊資料夾不封存（回條、生效的手冊要一直在）。
 function groupKey_(title) { const m = /^(會議請求|會議|指令|專案請求|專案)_([A-Za-z0-9]+)/.exec(title); return m ? m[1] + '_' + m[2] : null; }
 function archiveOld() {
   const cutoff = Date.now() - ARCHIVE_DAYS * 86400000, deadline = Date.now() + 270000;
@@ -212,6 +491,7 @@ function archiveOld() {
   let moved = 0, failed = 0;
   scan:
   for (const name in FOLDERS) {
+    if (name === 'handbook') continue;
     const groups = {}, it = DriveApp.getFolderById(FOLDERS[name]).getFiles();
     while (it.hasNext()) {
       const f = it.next(), g = groupKey_(f.getName()) || f.getId();
@@ -248,7 +528,7 @@ function getChunked_(cache, key) {
 // 在編輯器上方的函式選單選 authorize → 按「執行」→ 授權畫面勾選「全部」權限 → 允許，
 // 再到「部署 → 管理部署作業 → 編輯 → 版本選『新版本』→ 部署」。執行紀錄出現「寫入權限正常」就好了。
 function authorize() {
-  const names = Object.keys(FOLDERS).map(k => DriveApp.getFolderById(FOLDERS[k]).getName());
+  const names = Object.keys(FOLDERS).map(k => DriveApp.getFolderById(folderId_(k)).getName());
   const probe = DriveApp.createFile('agent-office-授權測試.txt', 'ok', 'text/plain');   // 建在「我的雲端硬碟」根目錄
   probe.setTrashed(true);                                                             // 立刻移到垃圾桶
   Logger.log('讀取正常：' + names.join('、') + '；寫入權限正常');
@@ -279,9 +559,10 @@ function doPost(e) {
       const il = idxLock_();
       if (il.tryLock(2000)) {
         try { const cache = CacheService.getScriptCache(), idx = loadIndex_(cache);
-          if (idx.updated && !idx.partial) { refreshIndex_(idx, false, Date.now() + 15000); saveIndex_(cache, idx); } } finally { il.releaseLock(); }
+          if (idx.updated && !idx.partial) { refreshIndex_(idx, false, Date.now() + 15000); saveIndex_(cache, idx);
+            if (BRIEF_ACTIONS[req.action]) writeBrief_(feedFromIndex_(idx)); } } finally { il.releaseLock(); }   // 人資相關的寫入：馬上更新今日簡報
       }
-    } catch (e) { /* 索引更新失敗不影響寫入 */ }
+    } catch (e) { /* 索引或簡報更新失敗不影響寫入：觸發器 10 分鐘內會補 */ }
     clearFeed_();
     return out_(Object.assign({ ok: true }, res));
   } catch (err) {
@@ -499,7 +780,93 @@ const ACTIONS = {
     return out;
   },
 
-  // 移到垃圾桶（30 天內可在 Drive 還原）；只接受三個資料夾裡的檔案。
+  // ---------------- 人資（2026-12-13）：手冊資料夾的寫入都在這裡，代理人自己寫的（新版、回條、修訂提議、自我介紹）見雲端會議技能
+  // 老師核准或退回一個手冊版本。boss、rules 要核准才生效；research、teaching 直接生效，退回就改回上一版。
+  decideHandbook: req => {
+    const doc = docKey_(req.doc), ver = Math.floor(Number(req.version) || 0);
+    if (!doc || ver < 1) throw bad_('需要手冊（doc）與版本');
+    const decision = req.decision === 'approved' ? 'approved' : req.decision === 'rejected' ? 'rejected' : '';
+    if (!decision) throw bad_('decision 需為 approved 或 rejected');
+    const folder = DriveApp.getFolderById(folderId_('handbook'));
+    if (!hbVersions_(folder, doc).some(v => v.version === ver)) throw bad_('找不到這個版本');
+    const note = str_(req.note, 500);
+    if (decision === 'rejected' && !note) throw bad_('退回時請寫原因，人資會照原因修改');
+    const t = now14_();
+    const obj = { type: 'handbook_approval', doc: doc, version: ver, decision: decision, note: note, by: TEACHER_, time: t };
+    return { file: create_(folder.getId(), '手冊_' + doc + '_v' + ver + '_approval_' + t + '_' + rand4_() + '.json', obj) };
+  },
+
+  // 老師在看板直接寫一個新版本（直接生效，不用核准）
+  createHandbookVersion: req => {
+    const doc = docKey_(req.doc), body = str_(req.body, 30000);
+    if (!doc || !body) throw bad_('需要手冊（doc）與內容');
+    const folder = DriveApp.getFolderById(folderId_('handbook'));
+    const ver = hbVersions_(folder, doc).reduce((m, v) => Math.max(m, v.version), 0) + 1;
+    const t = now14_();
+    const obj = { type: 'handbook', doc: doc, title: str_(req.title, 40) || docInfo_(doc).title, version: ver, body: body,
+      changes: arr_(req.changes, 20).map(x => str_(x, 200)).filter(Boolean), merged: [], declined: [], by: TEACHER_, time: t };
+    return { file: create_(folder.getId(), '手冊_' + doc + '_v' + ver + '_' + t + '_' + rand4_() + '.json', obj) };
+  },
+
+  // 公告：今日簡報最上面，days 天後自動下架；提早撤下用 trash
+  postAnnouncement: req => {
+    const text = str_(req.text, 500); if (!text) throw bad_('需要公告內容');
+    const days = Math.min(60, Math.max(1, Math.floor(Number(req.days) || 7))), t = now14_();
+    return { file: create_(folderId_('handbook'), '公告_' + t + '_' + rand4_() + '.json', { type: 'announcement', by: TEACHER_, time: t, text: text, days: days }) };
+  },
+
+  // 可能重複的工作：老師指定負責人（另一方收到交接指令）或判定不是重複；之後同一對人、相似主題不再列出
+  decideDuplicate: req => {
+    const side = p => p && typeof p === 'object' && party_(p) && str_(p.topic, 80) ? { account: party_(p).account, team: party_(p).team, topic: str_(p.topic, 80) } : null;
+    const a = side(req.a), b = side(req.b);
+    if (!a || !b) throw bad_('需要兩邊的代理人與主題');
+    const decision = req.decision === 'owner' ? 'owner' : req.decision === 'not_dup' ? 'not_dup' : '';
+    if (!decision) throw bad_('decision 需為 owner 或 not_dup');
+    const owner = decision !== 'owner' ? null : req.owner === 'a' ? a : req.owner === 'b' ? b : null;
+    if (decision === 'owner' && !owner) throw bad_('請選負責人（a 或 b）');
+    const note = str_(req.note, 300), t = now14_(), out = {};
+    let cid = null;
+    if (owner) {
+      const other = owner === a ? b : a, on = str_(req.owner_name, 20) || owner.account.split('@')[0];
+      cid = 'C' + t + rand4_();
+      const cmd = { type: 'command', command_id: cid, to: { account: other.account, team: other.team }, from: '劉老師（看板，重複工作判定）', created: t,
+        title: str_('交接：' + other.topic, 40),
+        instruction: '老師判定你在做的「' + other.topic + '」和 ' + on + '（' + owner.account + '｜' + owner.team + '）在做的「' + owner.topic + '」重複，這個主題由 ' + on + ' 負責。\n' +
+          '請把你已經做好的部分（成果連結、草稿、資料位置、做到哪裡）整理好交給 ' + on + '：用直接交辦（delegated:true，reason 寫「重複工作交接」，parent_command 填這條指令的編號），或附在這條指令的回報裡。' +
+          '交完就停止這個主題，之後不要再開同樣的工作。完成後回報 done，說明交了什麼。' + (note ? '\n\n老師補充：' + note : ''),
+        priority: 'normal', source_meeting: null, project_id: null, needs_approval: false, approval_reason: '' };
+      out.command = create_(FOLDERS.commands, '指令_' + cid + '.json', cmd);
+    }
+    const obj = { type: 'dup_decision', a: a, b: b, decision: decision, owner: owner ? { account: owner.account, team: owner.team } : null, note: note, command_id: cid, by: TEACHER_, time: t };
+    out.file = create_(folderId_('handbook'), '重複判定_' + t + '_' + rand4_() + '.json', obj);
+    return out;
+  },
+
+  // 名冊：看板（管理模式）發現 config.js 的名冊和雲端最新一份不同時自動送來；今日簡報的名冊、人資、離開規則都用它
+  syncRoster: req => {
+    const hash = str_(req.hash, 64); if (!hash) throw bad_('需要 hash');
+    const agents = arr_(req.agents, 100).map(x => { const p = party_(x); return p && p.team ? { name: str_(x.name, 20) || p.account.split('@')[0], account: p.account, team: p.team,
+      role: str_(x.role, 200), ext: x.ext === true, keep: x.keep === true, hide: x.hide === true } : null; }).filter(Boolean);
+    if (!agents.length) throw bad_('名冊是空的');
+    const folder = DriveApp.getFolderById(folderId_('handbook'));
+    let newest = null; const it = folder.searchFiles('title contains "名冊_" and trashed = false');
+    while (it.hasNext()) { const f = it.next(); if (/^名冊_\d{14}/.test(f.getName()) && (!newest || f.getName() > newest.getName())) newest = f; }
+    if (newest) { try { if (JSON.parse(newest.getBlob().getDataAsString('UTF-8')).hash === hash) return { same: true }; } catch (e) { /* 壞掉就重寫 */ } }
+    const t = now14_(), dd = Number(req.dismiss_days);
+    const obj = { type: 'roster', hash: hash, hr: party_(req.hr), dismiss_days: isFinite(dd) && dd >= 0 ? Math.floor(dd) : 14, agents: agents, by: TEACHER_, time: t };
+    return { file: create_(folder.getId(), '名冊_' + t + '_' + rand4_() + '.json', obj) };
+  },
+
+  // 代貼手冊回條：其他 AI（半自動或手動）讀完手冊，老師把它的【手冊回條】貼回看板
+  createReceipt: req => {
+    const as = party_(req.as), doc = docKey_(req.doc), ver = Math.floor(Number(req.version) || 0);
+    if (!as || !as.team || !doc || ver < 1) throw bad_('需要代理人（帳號與 TEAM）、手冊與版本');
+    const t = now14_();
+    const obj = { type: 'handbook_receipt', doc: doc, version: ver, by: as, time: t, note: str_(req.note, 300), via: VIA_ };
+    return { file: create_(folderId_('handbook'), '手冊回條_' + doc + '_v' + ver + '_' + t + '_' + rand4_() + '.json', obj) };
+  },
+
+  // 移到垃圾桶（30 天內可在 Drive 還原）；只接受四個資料夾裡的檔案（手冊資料夾：撤下公告）。
   // Drive 只讓擁有者把檔案移到垃圾桶：別的 Google 帳號直接寫進來的檔案（例如用自己帳號連雲端硬碟的其他 AI）刪不掉，跳過並列在 skipped，其他照刪（2026-12-06）。
   trash: req => {
     const trashed = [], skipped = [];
@@ -538,10 +905,23 @@ function skipInfo_(f) {
 function ownFile_(id, onlyFolder) {
   if (!/^[\w-]{10,}$/.test(String(id || ''))) return null;
   let f; try { f = DriveApp.getFileById(id); } catch (e) { return null; }
-  const allowed = onlyFolder ? [onlyFolder] : Object.keys(FOLDERS).map(k => FOLDERS[k]);
+  const allowed = onlyFolder ? [onlyFolder] : Object.keys(FOLDERS).map(k => folderId_(k));
   const ps = f.getParents();
   while (ps.hasNext()) if (allowed.indexOf(ps.next().getId()) >= 0) return f;
   const e = new Error('not_allowed'); e.code = 'not_allowed'; throw e;
+}
+// 寫入後要馬上更新今日簡報的動作（其他的由 10 分鐘一次的觸發器更新）
+const BRIEF_ACTIONS = { decideHandbook: 1, createHandbookVersion: 1, postAnnouncement: 1, decideDuplicate: 1, syncRoster: 1, createReceipt: 1, trash: 1 };
+const docKey_ = v => (/^[a-z][a-z0-9]{1,19}$/.test(String(v || '')) ? String(v) : '');
+// 某份手冊已經有的版本：索引裡的加上 Drive 搜尋到的（剛建立、索引還沒補進來的）
+function hbVersions_(folder, doc) {
+  const re = new RegExp('^手冊_' + doc + '_v(\\d+)_\\d{14}_'), out = {};
+  const add = (id, name) => { const m = re.exec(String(name || '')); if (m) out[id] = { id: id, version: Number(m[1]) }; };
+  try { const idx = loadIndex_(CacheService.getScriptCache()); for (const id in idx.files) if (idx.files[id].k === 'handbook') add(id, idx.files[id].t); } catch (e) { /* 只靠搜尋 */ }
+  const it = folder.searchFiles('title contains "手冊_' + doc + '_v" and trashed = false');
+  while (it.hasNext()) { const f = it.next(); add(f.getId(), f.getName()); }
+  const gone = {}; for (const id of trashedIds_()) gone[id] = 1;
+  return Object.keys(out).filter(id => !gone[id]).map(id => out[id]);
 }
 const STAGES_ = ['in_progress', 'plan', 'draft', 'delivered', 'blocked'];   // 代貼的紀錄是 AI 自報，最多到 delivered
 const VIA_ = '看板代貼（劉老師）';

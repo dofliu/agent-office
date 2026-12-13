@@ -274,3 +274,36 @@ a.btn{text-decoration:none; display:inline-flex; align-items:center}
 .work .r-link{font-size:12px}
 details.sect > summary{cursor:pointer; font-weight:700; font-size:13px; padding:4px 0}
 .work .r-content{display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden}
+
+/* ---------- 人資（2026-12-13）：手冊內容（Markdown）、已讀表、版本切換 ---------- */
+.md{font-size:13.5px; line-height:1.7; overflow-wrap:anywhere; color:var(--ink)}
+.md h3,.md h4,.md h5{margin:16px 0 4px; line-height:1.35; color:var(--ink); letter-spacing:0; text-transform:none}
+.md h3{font-size:17px} .md h4{font-size:15px} .md h5{font-size:13.5px}
+.md > :first-child{margin-top:0}
+.md p{margin:6px 0}
+.md hr{border:0; border-top:1px solid var(--line); margin:12px 0}
+.md blockquote{margin:6px 0; padding:2px 10px; border-left:3px solid var(--line); color:var(--muted)}
+.md code{font-family:var(--f-mono); font-size:12px; padding:0 4px; border-radius:4px; background:color-mix(in oklab, var(--ink) 7%, var(--surface))}
+.md pre{margin:6px 0; padding:8px 10px; border-radius:8px; background:color-mix(in oklab, var(--ink) 6%, var(--surface)); overflow-x:auto; white-space:pre}
+.md pre code{padding:0; background:none}
+.md-list{margin:4px 0; padding-left:1.3em}
+.md-list li{margin:2px 0}
+.md-list li.num{list-style:none}
+.md-list li.lv1{margin-left:1.2em} .md-list li.lv2{margin-left:2.4em} .md-list li.lv3{margin-left:3.6em}
+.md-tw{overflow-x:auto; max-width:100%}
+.md-table{border-collapse:collapse; font-size:12.5px; margin:6px 0}
+.md-table th,.md-table td{border:1px solid var(--line); padding:4px 8px; text-align:left; vertical-align:top}
+.md-table th{background:color-mix(in oklab, var(--accent) 8%, var(--surface))}
+.readgrid{border-collapse:collapse; font-size:12.5px; width:100%}
+.readgrid th,.readgrid td{border-bottom:1px solid var(--line); padding:5px 4px; text-align:center; white-space:nowrap}
+.readgrid thead th{font-weight:500; color:var(--muted); font-size:11.5px}
+.readgrid tbody th{text-align:left; font-weight:400}
+.readgrid tbody th small{display:block; font-size:10.5px; color:var(--muted)}
+.rd.ok{color:var(--ok); font-weight:700} .rd.old{color:var(--warn); font-weight:700} .rd.no{color:var(--muted)}
+.linkbtn{all:unset; cursor:pointer; font-weight:700; color:var(--ink)}
+.linkbtn:hover,.linkbtn:focus-visible{color:var(--accent); text-decoration:underline}
+.mchip.ok{border-color:var(--ok)}
+.mchip.vchip.st-done{color:var(--ok)} .mchip.vchip.st-awaiting_approval{color:var(--warn)} .mchip.vchip.st-declined{color:var(--bad)} .mchip.vchip.st-cancelled{color:var(--muted)}
+.mchip.vchip[aria-pressed="true"]{border-color:currentColor; background:color-mix(in oklab, currentColor 12%, var(--surface)); font-weight:700}
+.hb-changes{margin:0; padding-left:1.2em; font-size:12.5px; color:var(--muted)}
+.sect details > summary{cursor:pointer; font-size:12.5px; color:var(--muted); padding:4px 0}

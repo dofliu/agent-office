@@ -29,7 +29,7 @@
   // ---------- state ----------
   let state = { files: {}, lastSync: 0, lastFull: 0 };
   try { const c = JSON.parse(lsGet(LS_CACHE) || 'null'); if (c && c.files) state = c; } catch {}
-  state.mfiles = state.mfiles || {}; state.cfiles = state.cfiles || {};
+  state.mfiles = state.mfiles || {}; state.cfiles = state.cfiles || {}; state.hfiles = state.hfiles || {};
   let intervalMin = Number(lsGet(LS_INT)) || 5;
   let teamFilter = lsGet(LS_TEAM) || 'all';
   let view = lsGet('cloudlog.view') === 'bubbles' ? 'bubbles' : 'office';
@@ -42,6 +42,9 @@
   let lastGone = [];   // 最近一次 model() 算出的已離開代理人（取消指令時寫原因用）
   let pasteDraft = {}, pasteMsg = null, pasteBusy = '', copyMsg = null;   // 代貼其他 AI 的回覆；「複製給 AI」的結果
   let todoOpen = false, noTeamPick = {};   // 老師待辦面板；沒填 TEAM 的紀錄要歸到哪個 TEAM（依帳號）
+  // 人資面板：'list' 或 'doc:<手冊代號>'；hrPick 每份手冊正在看哪一版；hrEdit 正在寫新版的手冊
+  let hrOpen = null, hrPick = {}, hrEdit = null, hrMsg = null, hrBusy = '', hrLastView = '', dupMsg = null, annDraft = { text: '', days: 7 };
+  const verDraft = {}, hbNote = {};
   let openMeet = null, meetForm = null, teacherMsg = {}, cmdDraft = {}, sendBusy = '', sendMsg = null;
   let syncing = false, lastAttempt = 0, openAccount = null, blocked = false;
   let status = { kind: 'idle', text: '準備中…' };
@@ -144,6 +147,62 @@
     if (d < 7 * 86400e3) return Math.floor(d / 86400e3) + ' 天前';
     return fmtFull.format(ts).slice(0, 10);
   }
+
+  // ---------- 人資（2026-12-13）：手冊、回條、修訂提議、公告、自我介紹、重複判定、名冊（手冊資料夾）----------
+  // 規則和 Code.gs 的 handbookState_ 一樣：老師寫的版本直接生效；要核准的手冊（boss、rules）核准才生效；其他的人資寫好就生效，老師退回就回到上一版。
+  const HB_DEFAULT = [{ doc: 'boss', title: '老闆是誰（總覽）', approval: true, required: true }, { doc: 'research', title: '研究與實績', approval: false, required: true },
+    { doc: 'teaching', title: '教學', approval: false, required: true }, { doc: 'rules', title: '工作偏好與協作規則', approval: true, required: true }];
+  const HB_SHORT = { boss: '總覽', research: '研究', teaching: '教學', rules: '規則' };
+  const VST = { teacher: ['st-done', '老師寫的'], approved: ['st-done', '老師核准'], auto: ['st-done', '人資整併後生效'], pending: ['st-awaiting_approval', '等你核准'],
+    rejected: ['st-declined', '退回'], superseded: ['st-cancelled', '被新版取代'] };
+  const isTeacherP = p => !!p && (p.team === 'HUMAN' || p.account === 'teacher');
+  const hbShort = d => HB_SHORT[d.doc] || d.title.slice(0, 2);
+  function hbState(now) {
+    const reg = state.hdocs || HB_DEFAULT, info = doc => reg.find(d => d.doc === doc) || { doc, title: doc, approval: true, required: false };
+    const versions = {}, approvals = {}, receipts = [], proposals = [], announcements = [], intros = {}, decisions = [];
+    let roster = null;
+    for (const f of Object.values(state.hfiles || {})) {
+      const o = f.rec; if (!o) continue;
+      const t = tsOf(o.time, f), base = { fileId: f.id, viewUrl: f.viewUrl, t };
+      if (o.type === 'handbook' && o.doc && Number(o.version) > 0) (versions[o.doc] = versions[o.doc] || []).push({ ...base, doc: o.doc, version: Number(o.version), by: o.by || null, o });
+      else if (o.type === 'handbook_approval' && o.doc) { const k = o.doc + '|' + Number(o.version); if (!approvals[k] || approvals[k].t <= t) approvals[k] = { decision: o.decision, note: o.note || '', t }; }
+      else if (o.type === 'handbook_receipt' && o.doc) receipts.push({ ...base, doc: o.doc, version: Number(o.version) || 0, key: partyKey(o.by), by: o.by, note: o.note || '' });
+      else if (o.type === 'handbook_proposal' && o.doc) proposals.push({ ...base, id: String(o.proposal_id || f.id), doc: o.doc, from: o.from || null, key: partyKey(o.from), o });
+      else if (o.type === 'announcement' && o.text) { const until = t + Math.max(1, Number(o.days) || 7) * 86400e3; if (until > now) announcements.push({ ...base, id: f.id, text: String(o.text), until }); }
+      else if (o.type === 'intro' && o.by) { const k = partyKey(o.by); if (!intros[k] || intros[k].t <= t) intros[k] = { ...base, o }; }
+      else if (o.type === 'dup_decision') decisions.push({ ...base, o });
+      else if (o.type === 'roster' && Array.isArray(o.agents) && (!roster || roster.t <= t)) roster = { ...o, t };
+    }
+    const keys = reg.map(d => d.doc).concat(Object.keys(versions).filter(k => !reg.some(d => d.doc === k)));
+    const docs = keys.map(doc => {
+      const i = info(doc), list = (versions[doc] || []).sort((a, b) => a.version - b.version || a.t - b.t);
+      for (const v of list) {
+        const ap = approvals[doc + '|' + v.version] || null;
+        v.decision = ap ? ap.decision : null; v.note = ap ? ap.note : ''; v.decidedAt = ap ? ap.t : 0;
+        v.status = isTeacherP(v.by) ? 'teacher' : ap && ap.decision === 'rejected' ? 'rejected' : i.approval ? (ap && ap.decision === 'approved' ? 'approved' : 'pending') : 'auto';
+      }
+      let eff = null; for (const v of list) if (['teacher', 'approved', 'auto'].includes(v.status)) eff = v;
+      for (const v of list) if (v.status === 'pending' && eff && v.version <= eff.version) v.status = 'superseded';
+      return { doc, title: (eff && eff.o.title) || i.title, approval: !!i.approval, required: !!i.required, versions: list, effective: eff,
+        pending: list.filter(v => v.status === 'pending'), last: list[list.length - 1] || null };
+    });
+    // 修訂提議：被哪一版併入或不採用（被退回、被取代的版本不算，提議回到待整併）
+    const handled = {};
+    for (const d of docs) for (const v of d.versions) {
+      if (v.status === 'rejected' || v.status === 'superseded') continue;
+      for (const id of v.o.merged || []) handled[id] = { state: 'merged', version: v.version, pending: v.status === 'pending' };
+      for (const x of v.o.declined || []) if (x && x.id) handled[x.id] = { state: 'declined', version: v.version, reason: x.reason || '' };
+    }
+    for (const p of proposals) { const h = handled[p.id]; p.state = h ? h.state : 'pending'; p.version = h ? h.version : 0; p.reason = h ? h.reason || '' : ''; p.inPending = !!(h && h.pending); }
+    proposals.sort((a, b) => b.t - a.t); announcements.sort((a, b) => b.t - a.t); decisions.sort((a, b) => b.t - a.t);
+    return { docs, receipts, proposals, announcements, intros, decisions, roster };
+  }
+  // 一個人讀了哪些手冊：讀了生效版 → ok；只讀過舊版 → old；沒讀 → no
+  const readOf = (hr, key, d) => !d.effective ? 'none' : hr.receipts.some(r => r.key === key && r.doc === d.doc && r.version === d.effective.version) ? 'ok'
+    : hr.receipts.some(r => r.key === key && r.doc === d.doc) ? 'old' : 'no';
+  // 可能重複的工作（Code.gs 算好的 feed.dups）：剛判定過的那一對先在本機藏起來，下次讀取 Apps Script 就不會再列
+  const dupSig = d => [d.a, d.b].map(s => partyKey(s) + '|' + String(s.topic || '')).sort().join('~');
+  const dupDone = new Set();
 
   // ---------- derive view model ----------
   function model() {
@@ -282,9 +341,15 @@
       projReqs: pqlist.filter(r => r.status === 'pending'), blocked: clist.filter(c => c.view === 'blocked'),
       slow: clist.filter(c => ['new', 'received', 'in_progress'].includes(c.view) && Date.now() - c.cmd.ts > SLOW_DAYS * 86400e3 && !extOf(c.cmd.to)),   // 其他 AI 要等老師去叫它，不算拖太久
       overdue: mlist.filter(x => x.overdue), noTeam, toGone };
-    todo.n = todo.rulings.length + todo.approvals.length + todo.reqs.length + todo.projReqs.length + todo.blocked.length + todo.slow.length + todo.overdue.length + (noTeam.length ? 1 : 0);
+    // 人資：手冊新版等核准、可能重複的工作也是老師待辦；每個人讀了哪些必讀手冊、自我介紹
+    const hr = hbState(Date.now()), hrOn = !state.public && !!state.hdocs;
+    hr.on = hrOn; hr.dups = hrOn ? (state.dups || []).filter(d => d && d.a && d.b && !dupDone.has(dupSig(d))) : [];
+    for (const a of accounts) { a.reads = hr.docs.filter(d => d.required).map(d => ({ d, st: readOf(hr, a.key, d) })); a.unread = a.reads.filter(r => r.st === 'old' || r.st === 'no').length; a.intro = hr.intros[a.key] || null; }
+    todo.handbook = hrOn ? hr.docs.flatMap(d => d.pending.map(v => ({ d, v }))) : []; todo.dups = hr.dups;
+    todo.n = todo.rulings.length + todo.approvals.length + todo.reqs.length + todo.projReqs.length + todo.blocked.length + todo.slow.length + todo.overdue.length + (noTeam.length ? 1 : 0)
+      + todo.handbook.length + todo.dups.length;
     const today = fmtDay.format(Date.now());
-    return { todo, gone, recCount: allRecs.length, recs, meetings: mlist, commands: clist, awaiting: clist.filter(c => c.view === 'awaiting_approval'), awaitingRulings: mlist.filter(x => x.awaitingRuling), requests: rlist, pendingReqs: rlist.filter(r => r.status === 'pending'), projects: plist, projReqs: pqlist, pendingProjReqs: pqlist.filter(r => r.status === 'pending'), teams: teams.map(k => teamInfo[k]).filter(t => active.some(a => a.teamKey === t.key)), teamInfo, accounts: active, emails: new Set(active.map(a => a.account)).size, today: allRecs.filter(r => fmtDay.format(r.ts) === today).length };
+    return { todo, gone, hr, recCount: allRecs.length, recs, meetings: mlist, commands: clist, awaiting: clist.filter(c => c.view === 'awaiting_approval'), awaitingRulings: mlist.filter(x => x.awaitingRuling), requests: rlist, pendingReqs: rlist.filter(r => r.status === 'pending'), projects: plist, projReqs: pqlist, pendingProjReqs: pqlist.filter(r => r.status === 'pending'), teams: teams.map(k => teamInfo[k]).filter(t => active.some(a => a.teamKey === t.key)), teamInfo, accounts: active, emails: new Set(active.map(a => a.account)).size, today: allRecs.filter(r => fmtDay.format(r.ts) === today).length };
   }
 
   // ---------- render ----------
@@ -355,6 +420,8 @@
     if (planOpen) renderPlanDrawer(m);
     if (openProj && !drawerTyping()) renderProjDrawer(m);
     if (todoOpen && !drawerTyping()) renderTodoDrawer(m);
+    if (hrOpen && !drawerTyping()) renderHrDrawer(m);
+    const hb = $('hrBtn'); if (hb) { const n = m.todo.handbook.length; hb.textContent = '人資' + (n ? `・待核准 ${n}` : ''); hb.classList.toggle('hot', n > 0); }
     const rb = $('readBtn'); if (rb) rb.hidden = !state.public;
     const ab = $('adminBtn'); if (ab) { ab.textContent = isAdmin ? '管理模式' : '管理登入'; ab.classList.toggle('on', isAdmin); ab.classList.remove('hot'); }
     const tb = $('todoBtn'); if (tb) { tb.textContent = m.todo.n ? `老師待辦 ${m.todo.n}` : '老師待辦'; tb.classList.toggle('hot', m.todo.n > 0); }
@@ -371,11 +438,14 @@
     o.style.setProperty('--oh', h + 'px');
   }
   $('meetBtn').addEventListener('click', () => openMeetings('list'));
-  function openTodo() { lastFocus = document.activeElement; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; todoOpen = true; opMsg = null; render(); }
+  function openTodo() { lastFocus = document.activeElement; hrOpen = null; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; todoOpen = true; opMsg = null; render(); }
   if ($('todoBtn')) $('todoBtn').addEventListener('click', openTodo);
   if ($('projBtn')) $('projBtn').addEventListener('click', () => openProjects('list'));
-  function openPlan() { lastFocus = document.activeElement; todoOpen = false; adminOpen = false; openAccount = null; openMeet = null; openProj = null; planOpen = true; render(); }
-  function openProjects(id) { lastFocus = document.activeElement; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = id || 'list'; projMsg = null; render(); }
+  // 人資頁：'list'（總覽）或 'doc:<手冊代號>'
+  function openHr(id) { lastFocus = document.activeElement; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; hrOpen = id || 'list'; hrMsg = null; hrEdit = null; opMsg = null; hrLastView = ''; render(); }
+  if ($('hrBtn')) $('hrBtn').addEventListener('click', () => openHr('list'));
+  function openPlan() { lastFocus = document.activeElement; hrOpen = null; todoOpen = false; adminOpen = false; openAccount = null; openMeet = null; openProj = null; planOpen = true; render(); }
+  function openProjects(id) { lastFocus = document.activeElement; hrOpen = null; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = id || 'list'; projMsg = null; render(); }
   if ($('planBtn')) { if (!PLAN) $('planBtn').hidden = true; else $('planBtn').addEventListener('click', openPlan); }
   $('adminBtn').addEventListener('click', openAdmin);
   if ($('readBtn')) $('readBtn').addEventListener('click', openAdmin);
@@ -383,7 +453,7 @@
   $('oFull').addEventListener('click', () => setFocus(!document.body.classList.contains('focus')));
   if (lsGet('cloudlog.focus') === '1') document.body.classList.add('focus');
   for (const b of document.querySelectorAll('.views button')) b.addEventListener('click', () => { view = b.dataset.view; lsSet('cloudlog.view', view); render(); });
-  window.cloudlogBridge = { sched: (kind, x) => ({ test: schedTest, full: schedFull, half: schedHalf })[kind]({ nick: x.nick, account: x.account, team: { label: x.team }, role: x.role }), todo: () => openTodo(), open: k => openDrawer(k), meetings: id => openMeetings(id), plan: () => openPlan(), project: id => openProjects(id), refresh: () => render(), name: p => partyName(p),
+  window.cloudlogBridge = { sched: (kind, x) => ({ test: schedTest, full: schedFull, half: schedHalf })[kind]({ nick: x.nick, account: x.account, team: { label: x.team }, role: x.role }), todo: () => openTodo(), hr: id => openHr(id), open: k => openDrawer(k), meetings: id => openMeetings(id), plan: () => openPlan(), project: id => openProjects(id), refresh: () => render(), name: p => partyName(p),
     // 3D 投影幕播放會議簡報時，直接在投影幕核准結論
     ruling: id => { const x = model().meetings.find(q => q.id === id); return x ? { awaiting: !!x.awaitingRuling, n: (x.minutes && x.minutes.actions || []).length, admin: isAdmin, ruling: x.ruling ? x.ruling.decision : null } : null; },
     approve: async id => { const m = model(), x = m.meetings.find(q => q.id === id);
@@ -444,11 +514,11 @@
 
   // ---------- drawer ----------
   let lastFocus = null;
-  function openDrawer(key) { lastFocus = document.activeElement; todoOpen = false; adminOpen = false; planOpen = false; openMeet = null; openProj = null; sendMsg = null; openAccount = key; freshSet.delete(key); render(); }
-  function openAdmin() { pwFocused = false; lastFocus = document.activeElement; todoOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; adminOpen = true; adminMsg = null; render(); }
-  function openMeetings(id) { lastFocus = document.activeElement; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openProj = null; openMeet = id || 'list'; sendMsg = null; render(); }
+  function openDrawer(key) { lastFocus = document.activeElement; hrOpen = null; todoOpen = false; adminOpen = false; planOpen = false; openMeet = null; openProj = null; sendMsg = null; openAccount = key; freshSet.delete(key); render(); }
+  function openAdmin() { pwFocused = false; lastFocus = document.activeElement; hrOpen = null; todoOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; adminOpen = true; adminMsg = null; render(); }
+  function openMeetings(id) { lastFocus = document.activeElement; hrOpen = null; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openProj = null; openMeet = id || 'list'; sendMsg = null; render(); }
   function closeDrawer() {
-    todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; projForm = null; meetForm = null; sendMsg = null; manage = false; armedKey = null; opMsg = null; fixTeam = ''; $('drawerHost').replaceChildren();
+    hrOpen = null; hrEdit = null; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; projForm = null; meetForm = null; sendMsg = null; manage = false; armedKey = null; opMsg = null; fixTeam = ''; $('drawerHost').replaceChildren();
     if (lastFocus && lastFocus.isConnected) lastFocus.focus();
   }
   // two-step confirm: first click arms the button for 5 s, second click runs it
@@ -550,6 +620,7 @@
           a.work.length ? el('div', { class: 'sect' }, el('h2', {}, '工作進度'),
             el('p', { class: 'hint' }, '同一件工作（同一條指令或同一個主題）的多次紀錄與回報合成一張卡：最新狀態、成果連結、階段轉折。'),
             el('ul', { class: 'clist' }, ...a.work.slice(0, 8).map(workCard))) : null,
+          hrBox(a, m),
           a.ext ? extBox(a, m) : null,
           commandBox(a),
           a.meetings.length ? el('div', { class: 'sect' }, el('h2', {}, '受邀的會議'),
@@ -656,9 +727,11 @@
     if (!d.ok) throw { code: d.error || 'error', message: d.message || d.error };
     return d;
   }
-  const ERR_ZH = { wrong_key: '管理密碼不正確，請重新登入。', admin_disabled: 'Apps Script 尚未設定管理密碼（指令碼屬性 ADMIN_KEY）。', bad_request: '送出的內容不完整。', not_allowed: '只能處理三個雲端資料夾裡的檔案。' };
+  const ERR_ZH = { wrong_key: '管理密碼不正確，請重新登入。', admin_disabled: 'Apps Script 尚未設定管理密碼（指令碼屬性 ADMIN_KEY）。', bad_request: '送出的內容不完整。', not_allowed: '只能處理四個雲端資料夾（雲端紀錄、會議室、指令、手冊）裡的檔案。', busy: '系統忙碌中（Apps Script 正在更新索引），請稍後再試一次。' };
   function apiMsg(e) {
     if (e && e.code === 'wrong_key') { isAdmin = false; adminKey = ''; lsDel(LS_KEY); }
+    if (e && e.code === 'bad_request' && e.message === 'unknown action') return 'Apps Script 還是舊版，沒有這個功能：請把 repo 的 apps-script/Code.gs 貼到 Apps Script、部署新版本，再執行一次 setup()。';
+    if (e && e.code === 'bad_request' && e.message && e.message !== 'bad_request') return '送出的內容不完整：' + e.message + '。';
     return ERR_ZH[e && e.code] || ('寫入失敗：' + ((e && e.message) || e) + '。可能其實已完成，請按「立即更新」確認後再重做。');
   }
   const putFile = (store, f) => { if (f && f.id) store[f.id] = { id: f.id, title: f.title, modifiedTime: f.modified, viewUrl: 'https://drive.google.com/file/d/' + f.id + '/view', rec: f.data }; };
@@ -896,7 +969,7 @@
     opMsg = null; opBusy = `移到垃圾桶中…（${ids.length} 筆）`; render();
     try {
       const r = await api('trash', { ids });
-      for (const id of r.trashed || []) { delete state.files[id]; delete state.mfiles[id]; delete state.cfiles[id]; }
+      for (const id of r.trashed || []) { delete state.files[id]; delete state.mfiles[id]; delete state.cfiles[id]; delete state.hfiles[id]; }
       const n = (r.trashed || []).length, sk = r.skipped || [];
       opMsg = { bad: !n && sk.length > 0, text: [n || !sk.length ? `已把 ${n} 筆移到 Google Drive 垃圾桶（30 天內可還原）。` : '', skippedNote(sk)].filter(Boolean).join('\n') };
     } catch (e) { opMsg = { bad: true, text: apiMsg(e) }; }
@@ -930,7 +1003,7 @@
   const SAY_FMT = '【會議發言】\n會議編號：（原樣複製）\n類型：意見／提問／提案／回答／同意／反對／補充（擇一）\n內容：（300 字內；回應別人時寫出對方的名字）';
   function instructionFor(a) {
     return `你是「${a.nick}」，劉瑞弘老師研究室「雲端辦公室」的成員（帳號 ${a.account}｜${a.team ? a.team.label : ''}）。` + (a.role ? `你的主要工作：${a.role}。` : '') + `
-辦公室裡還有其他 AI 同事；你沒辦法直接寫入辦公室，老師會把你的回覆貼回看板。遇到下面三種情況，請在回覆最後附上對應的格式區塊（區塊前後可以照常說話，但區塊要完整、欄位名稱不要改）：
+辦公室裡還有其他 AI 同事；你沒辦法直接寫入辦公室，老師會把你的回覆貼回看板。遇到下面四種情況，請在回覆最後附上對應的格式區塊（區塊前後可以照常說話，但區塊要完整、欄位名稱不要改）：
 
 1. 老師說「雲端紀錄」：整理這次對話新增的成果。沒有新進展就回「這次沒有新進展」，不要輸出區塊。
 ${REC_FMT}
@@ -940,6 +1013,9 @@ ${ACK_FMT}
 
 3. 老師貼來【會議】：讀完議程與發言後發言一次：
 ${SAY_FMT}
+
+4. 老師貼來【手冊】（研究室的必讀手冊：老闆的習慣、研究、教學、協作規則）：讀完之後工作照著做，每份回一段：
+${RCPT_FMT}
 
 規則：編號一律原樣複製，不要自己編；沒做的事不要寫成做了；自己測試的結果寫「自報」；對外寄信、公開發布、花錢、以老師名義對外承諾，要先等老師同意。`;
   }
@@ -951,6 +1027,28 @@ ${SAY_FMT}
   const rosterLines = me => (CFG.agents || []).filter(x => x && x.account && x.nick && !x.hide && !(x.account === me.account && nickTeam(x.team) === nickTeam(me.team)))
     .map(x => `- ${x.nick}｜${x.account}｜${x.team}｜${x.role || '（未定）'}${x.team === 'DEV' ? '（只接受老師的指令，不要派給他）' : ''}`).join('\n');
   const meJson = me => `{"account":"${me.account}","team":"${me.team}"}`;
+  // 開工（人資，2026-12-13）：先讀今日簡報（公告、還沒讀的手冊、名冊、工作地圖）。full = 全自動（自己寫回條、自我介紹、修訂提議），否則只輸出【手冊回條】給老師代貼
+  const hasHr = !!(FOLDERS.handbook && FOLDERS.brief);
+  const briefUrl = () => 'https://drive.google.com/file/d/' + FOLDERS.brief + '/view';
+  function startStep(me, full) {
+    const mj = meJson(me), hbDir = folderUrl(FOLDERS.handbook);
+    const common = `讀「今日簡報」：${briefUrl()}（檔案 ID ${FOLDERS.brief}，純文字 Markdown，看板每 10 分鐘更新；只讀，不要修改）。
+- 〈公告〉：老師最近要大家知道的事，照著做。
+- 〈手冊〉每份下面的「重點」：老師的工作習慣摘要，每次工作都照著做。
+- 〈還沒讀的人〉有我：到手冊資料夾 ${hbDir} 打開簡報列的手冊檔（檔名「手冊_<doc>_v<版本>_….json」，內容在 body），一次最多讀 2 份，之後工作照著做。`;
+    if (!full) return `${common}讀完每一份輸出：
+${RCPT_FMT}
+- 要開始一件新工作（不是指令、不是會議）前，先看〈工作地圖〉：別人已經在做同樣的事就不要開，在回覆寫「建議和 ○○ 合作」。`;
+    return `${common}讀完每一份，在手冊資料夾新增回條「手冊回條_<doc>_v<版本>_<時間>_<4位隨機>.json」：
+{"type":"handbook_receipt","doc":"<doc>","version":<版本數字>,"by":${mj},"time":"<時間>","note":"一句話：讀完之後我會怎麼做（50 字內）"}
+- 「還沒寫自我介紹」有我：在手冊資料夾新增「自我介紹_<時間>_<4位隨機>.json」（寫一次就好）：
+{"type":"intro","by":${mj},"time":"<時間>","role":"我負責什麼","tools":"我的專長與能用的工具","note":"想讓同事知道的事"}
+- 要開始一件新工作（不是指令、不是會議）前，先看〈工作地圖〉：別人已經在做同樣的事就不要開，在雲端紀錄寫「建議和 ○○ 合作」；老師已指定負責人的主題不要再開。
+- 工作中發現老師的新習慣、新規則，或手冊寫錯：可以在手冊資料夾新增一則修訂提議（每次最多 1 則，人資會整併）「手冊修訂_<doc>_<時間>_<4位隨機>.json」：
+{"type":"handbook_proposal","proposal_id":"H<時間><4位隨機>","doc":"<doc>","from":${mj},"time":"<時間>","kind":"add","section":"放在哪一節","text":"建議寫進手冊的內容（200 字內）","evidence":"根據什麼（老師哪天說的、哪條指令或紀錄）","source":"工作推得"}
+kind 只能是 add 新增／fix 修正／remove 刪除；source 是「親口」（老師直接說的）或「工作推得」（從工作推出來的）。不要寫密碼、帶金鑰的連結或學生個資。
+讀不到今日簡報就跳過這一步，照下面做。`;
+  }
   function schedTest(a) {
     const me = selfOf(a);
     return `【雲端辦公室連線測試】（只跑一次）
@@ -980,16 +1078,19 @@ ${SAY_FMT}
     const me = selfOf(a), mj = meJson(me);
     return `【雲端辦公室排程】（${me.nick}）
 你是「${me.nick}」，劉瑞弘老師研究室「雲端辦公室」的 AI 同事（帳號 ${me.account}，TEAM ${me.team}）。${me.role ? `你的主要工作：${me.role}。` : ''}
-同事們（Claude 代理人和其他 AI）透過老師 Google Drive 的三個資料夾交換工作：
+同事們（Claude 代理人和其他 AI）透過老師 Google Drive 的${hasHr ? '四' : '三'}個資料夾交換工作：
 - 指令：${folderUrl(FOLDERS.commands)}
 - 會議室：${folderUrl(FOLDERS.meetings)}
 - 雲端紀錄：${folderUrl(FOLDERS.records)}
-只新增檔案：每個檔案都是新建的純文字 JSON（檔名結尾 .json，不要轉成 Google 文件），不修改、不改名、不刪除任何檔案。
+${hasHr ? `- 手冊（人資）：${folderUrl(FOLDERS.handbook)}\n` : ''}只新增檔案：每個檔案都是新建的純文字 JSON（檔名結尾 .json，不要轉成 Google 文件），不修改、不改名、不刪除任何檔案。
 
 ${SCHED_RULES(me)}
 
 每次執行照順序做：
-
+${hasHr ? `
+0. 開工
+${startStep(me, true)}
+` : ''}
 1. 指令
 在指令資料夾找「指令_C….json」裡 type 是 command、to 是我的檔案。同一個編號有「_cancel_」檔就跳過；我最新的回報已經是 done 或 declined 也跳過。老師的指令（from 是文字）先做，同事交辦的（delegated 是 true）其次。
 開始做之前先回報 received；做完回報 done（附成果連結）；一次做不完回報 in_progress；缺資料或權限回報 blocked；不適合做回報 declined（寫原因，可以建議名冊上更適合的人）；需要老師核准的回報 awaiting_approval（寫核准後要做什麼、草稿在哪）。
@@ -1010,7 +1111,7 @@ kind 只能是 opinion 意見／question 提問／answer 回答／proposal 提�
 - 指令檔：在指令資料夾新增「指令_C<時間><4位隨機>.json」，內容：
 {"type":"command","command_id":"C<時間><4位隨機>","to":{"account":"<從名冊原樣複製>","team":"<從名冊原樣複製>"},"from":{"account":"${me.account}","team":"${me.team}","name":"${me.nick}"},"created":"<時間>","title":"20 字內","instruction":"要做什麼、做到什麼程度、成果放哪裡、需要的資料在哪（附連結）","priority":"normal","delegated":true,"reason":"為什麼需要他（80 字內）","source_meeting":null}
 - 之後每次執行看我派出去的指令的最新回報：done → 用他的成果繼續我的工作；declined → 自己做或改派別人；超過 3 天沒回報 → 在工作紀錄註明，不要催。
-名冊（暱稱｜account｜team｜負責；account 與 team 原樣複製）：
+名冊（暱稱｜account｜team｜負責；account 與 team 原樣複製）${hasHr ? '：以今日簡報的〈名冊與分工〉為準（裡面有誰不在辦公室）；讀不到簡報時用下面這份' : ''}：
 ${rosterLines(me)}
 
 4. 雲端紀錄
@@ -1019,7 +1120,7 @@ ${rosterLines(me)}
 {"topic":"這件工作的名稱（20 字內）","content":"【成果｜已交付・自報】這次新增了什麼；下一步：…","stage":"delivered","progress":"這次新增了什麼（150 字內）","next":"下一步或阻礙","verified":"self","refs":{"command_id":null,"meeting_id":null,"project_id":null},"links":[],"last_time":"<時間>","account":"${me.account}","team":"${me.team}"}
 content 開頭的【類別｜階段】：類別是 成果／進度／方案／阻礙，階段是 stage 的中文；refs 填這次相關的指令或會議編號，成果連結放 links。
 
-最後回覆一段摘要：處理了哪些指令、發了哪些言、交辦了什麼給誰、寫了哪些檔案（附檔名）。什麼都沒做就回「沒有新的工作」。`;
+最後回覆一段摘要：${hasHr ? '讀了哪些手冊、' : ''}處理了哪些指令、發了哪些言、交辦了什麼給誰、寫了哪些檔案（附檔名）。什麼都沒做就回「沒有新的工作」。`;
   }
   function schedHalf(a) {
     const me = selfOf(a);
@@ -1028,11 +1129,13 @@ content 開頭的【類別｜階段】：類別是 成果／進度／方案／�
 你可以讀老師 Google Drive 的資料夾，但不用寫入：老師會把你的回覆貼回看板，由看板替你寫進去。所以回覆裡的格式區塊要完整、欄位名稱不要改。
 - 指令：${folderUrl(FOLDERS.commands)}
 - 會議室：${folderUrl(FOLDERS.meetings)}
-
+${hasHr ? `- 手冊（人資）：${folderUrl(FOLDERS.handbook)}\n` : ''}
 ${SCHED_RULES(me)}
 
 每次執行照順序做：
-
+${hasHr ? `
+0. 開工：${startStep(me, false)}
+` : ''}
 1. 指令：在指令資料夾找「指令_C….json」裡 type 是 command、to 是我的檔案。同一個編號有「_cancel_」檔就跳過；已經有我 done 或 declined 回報（「_ack_」檔）的也跳過。照指令做，開始、有進度或完成時輸出：
 ${ACK_FMT}
 
@@ -1077,10 +1180,10 @@ ${rosterLines(me)}
   const STAGE_IN = { '進行中': 'in_progress', '方案': 'plan', '草稿': 'draft', '已交付': 'delivered', '交付': 'delivered', '已驗收': 'delivered', '完成': 'delivered', '卡住': 'blocked' };
   const ACK_IN = { '已收到': 'received', '收到': 'received', '進行中': 'in_progress', '完成': 'done', '已完成': 'done', '不做': 'declined', '卡住': 'blocked', '待核准': 'awaiting_approval' };
   const KIND_IN = { '意見': 'opinion', '提問': 'question', '提案': 'proposal', '回答': 'answer', '同意': 'agree', '反對': 'disagree', '補充': 'info' };
-  const PASTE_KEYS = ['主題', '這次做了', '階段', '下一步', '相關編號', '連結', '指令編號', '狀態', '說明', '會議編號', '類型', '內容', '給'];
+  const PASTE_KEYS = ['主題', '這次做了', '階段', '下一步', '相關編號', '連結', '指令編號', '狀態', '說明', '會議編號', '類型', '內容', '給', '手冊', '版本', '心得'];
   const pick = (map, v) => { v = String(v || '').replace(/[（(].*$/, '').trim(); for (const k of Object.keys(map).sort((a, b) => b.length - a.length)) if (v.startsWith(k) || v === k) return map[k]; return ''; };
   function parsePaste(text, a, m) {
-    const out = [], re = /【(雲端紀錄|指令回報|會議發言)】([\s\S]*?)(?=【(?:雲端紀錄|指令回報|會議發言|老師的指令|會議)】|$)/g, keyRe = new RegExp('^(' + PASTE_KEYS.join('|') + ')\\s*[：:]\\s*(.*)$');
+    const out = [], re = /【(雲端紀錄|指令回報|會議發言|手冊回條)】([\s\S]*?)(?=【(?:雲端紀錄|指令回報|會議發言|手冊回條|老師的指令|會議|手冊)】|$)/g, keyRe = new RegExp('^(' + PASTE_KEYS.join('|') + ')\\s*[：:]\\s*(.*)$');
     const none = v => !v || /^(無|沒有|none|n\/a|-|—)$/i.test(String(v).trim());
     const idOf = (v, r) => (r.exec(String(v || '')) || [])[0] || null;
     const linksOf = v => none(v) ? [] : (String(v).match(/https?:\/\/[^\s)）」』]+/g) || []);
@@ -1101,6 +1204,14 @@ ${rosterLines(me)}
         out.push({ type: 'ack', command_id: cid, status, note: f['說明'] || '', links: linksOf(f['連結']), title: c ? c.cmd.title : '',
           err: !cid ? '缺「指令編號」' : !c ? '找不到這條指令' : !status ? '「狀態」看不懂' : c.cancel ? '這條指令已取消' : '',
           warn: c && !isMe(c.cmd.to, a) ? '這條指令不是給它的' : '' });
+      } else if (mt[1] === '手冊回條') {
+        // 手冊：doc 代號（boss…）或書名；版本要有數字（沒填數字的多半是照抄格式範本，不送）
+        const raw = String(f['手冊'] || ''), keys = raw.toLowerCase().match(/[a-z][a-z0-9]{1,19}/g) || [], docs = m.hr.docs;
+        const d = docs.find(x => keys.includes(x.doc)) || docs.find(x => raw.includes(x.title)) || docs.find(x => raw.includes(hbShort(x)));
+        const vm = /\d+/.exec(String(f['版本'] || '')), ver = vm ? Number(vm[0]) : 0;
+        out.push({ type: 'rcpt', doc: d ? d.doc : '', version: ver, note: String(f['心得'] || '').slice(0, 300), title: d ? d.title : raw,
+          err: !m.hr.on ? '人資功能還沒啟用（Apps Script 要更新）' : !d ? '「手冊」看不懂' : !ver ? '缺「版本」' : !d.versions.some(v => v.version === ver) ? `《${d.title}》沒有 v${ver}` : '',
+          warn: d && d.effective && ver && ver !== d.effective.version ? `目前生效的是 v${d.effective.version}` : '' });
       } else {
         const mid = idOf(f['會議編號'], /M\d{12}[0-9a-z]{4}/i), x = mid && m.meetings.find(q => q.id === mid);
         out.push({ type: 'say', meeting_id: mid, kind: pick(KIND_IN, f['類型']) || 'opinion', content: (f['內容'] || '').slice(0, 1000), title: x ? x.title : '',
@@ -1111,13 +1222,13 @@ ${rosterLines(me)}
     return out;
   }
   const pasteLine = it => it.type === 'rec' ? `工作紀錄：${it.topic || '（沒有主題）'}（${STAGE_ZH[it.stage] || ''}）`
-    : it.type === 'ack' ? `指令回報：${it.title || it.command_id || '？'} → ${ST_ZH[it.status] || '？'}` : `會議發言：${it.title || it.meeting_id || '？'}（${KIND_ZH[it.kind] || ''}）${String(it.content).slice(0, 30)}…`;
+    : it.type === 'ack' ? `指令回報：${it.title || it.command_id || '？'} → ${ST_ZH[it.status] || '？'}` : it.type === 'rcpt' ? `手冊回條：《${it.title || it.doc || '？'}》v${it.version || '？'}` : `會議發言：${it.title || it.meeting_id || '？'}（${KIND_ZH[it.kind] || ''}）${String(it.content).slice(0, 30)}…`;
   function extBox(a, m) {
     const d = pasteDraft[a.key] || (pasteDraft[a.key] = { text: '', items: null });
     const head = [el('h2', {}, '代貼它的回覆'),
       el('p', { class: 'hint' }, `${a.nick}（${a.team ? a.team.label : ''}）沒辦法自己寫入雲端辦公室。第一次先在它那邊貼上「設定指示」（ChatGPT 放自訂指令或專案、Gemini 放 Gem、Grok 和 Muse 放自訂指示）。之後跟它說「雲端紀錄」，或把指令、會議「複製給」它，再把它的回覆整段貼到這裡。`)];
     if (!isAdmin) return el('div', { class: 'sect' }, ...head, loginHint('要代貼，'));
-    const ta = el('textarea', { id: 'pasteText', rows: '6', placeholder: '把它的回覆整段貼上，裡面的【雲端紀錄】【指令回報】【會議發言】會被找出來（一次可以好幾段）' }); ta.value = d.text;
+    const ta = el('textarea', { id: 'pasteText', rows: '6', placeholder: '把它的回覆整段貼上，裡面的【雲端紀錄】【指令回報】【會議發言】【手冊回條】會被找出來（一次可以好幾段）' }); ta.value = d.text;
     ta.addEventListener('input', () => { d.text = ta.value; d.items = null; });
     const items = d.items, good = items ? items.filter(it => !it.err) : [];
     return el('div', { class: 'sect form' }, ...head,
@@ -1134,7 +1245,7 @@ ${rosterLines(me)}
         good.length ? el('button', { class: 'btn sm primary', type: 'button', disabled: pasteBusy ? '' : null, onclick: () => sendPaste(a, m) }, pasteBusy || `以 ${a.nick} 的身分送出 ${good.length} 筆`) : null),
       items ? (items.length ? el('ul', { class: 'clist' }, ...items.map(it => el('li', {}, el('div', { class: 'c-row' }, el('span', { class: 'st ' + (it.err ? 'st-blocked' : 'st-done') }, it.err ? '不會送' : '會送出'), el('span', {}, pasteLine(it))),
           it.err ? el('p', { class: 'hint warn' }, it.err) : it.warn ? el('p', { class: 'hint warn' }, it.warn) : null)))
-        : el('p', { class: 'hint warn' }, '沒找到【雲端紀錄】【指令回報】【會議發言】區塊。請確認它有照設定指示的格式回覆。')) : null,
+        : el('p', { class: 'hint warn' }, '沒找到【雲端紀錄】【指令回報】【會議發言】【手冊回條】區塊。請確認它有照設定指示的格式回覆。')) : null,
       pasteMsg && pasteMsg.key === a.key ? el('p', { class: 'm-status ' + (pasteMsg.bad ? 'bad' : 'ok') }, pasteMsg.text) : null);
   }
   async function sendPaste(a, m) {
@@ -1146,6 +1257,7 @@ ${rosterLines(me)}
         if (it.type === 'rec') { const r = await api('createRecord', { as, topic: it.topic, content: it.content, stage: it.stage, progress: it.progress, next: it.next, refs: it.refs, links: it.links });
           state.files[r.file.id] = { id: r.file.id, title: r.file.title, modifiedTime: r.file.modified, viewUrl: 'https://drive.google.com/file/d/' + r.file.id + '/view', rec: normalizeRec(r.file.data, { title: r.file.title, modifiedTime: r.file.modified }) }; }
         else if (it.type === 'ack') putFile(state.cfiles, (await api('createAck', { as, command_id: it.command_id, status: it.status, note: it.note, links: it.links })).file);
+        else if (it.type === 'rcpt') putFile(state.hfiles, (await api('createReceipt', { as, doc: it.doc, version: it.version, note: it.note })).file);
         else putFile(state.mfiles, (await api('postMessage', { as, meeting_id: it.meeting_id, kind: it.kind, content: it.content })).file);
         n++;
       }
@@ -1179,6 +1291,8 @@ ${rosterLines(me)}
     const t = m.todo, out = [];
     for (const q of t.rulings) out.push(['待裁示', q.title]);
     for (const c of t.approvals) out.push(['待核准', `${partyName(c.cmd.to)}：${c.cmd.title || c.id}`]);
+    for (const x of t.handbook) out.push(['手冊待核准', `《${x.d.title}》v${x.v.version}`]);
+    for (const d of t.dups) out.push(['可能重複', `${partyBare(d.a)}「${d.a.topic}」↔ ${partyBare(d.b)}`]);
     for (const r of t.reqs) out.push(['會議請求', `${partyName(r.req.from)}：${r.req.title || ''}`]);
     for (const r of t.projReqs) out.push(['專案請求', `${partyName(r.req.from)}：${r.req.title || ''}`]);
     for (const c of t.blocked) out.push(['卡住', `${partyName(c.cmd.to)}：${c.cmd.title || c.id}`]);
@@ -1219,6 +1333,11 @@ ${rosterLines(me)}
       !t.n ? el('p', { class: 'hint' }, '目前沒有等你處理的事，大家都在正常工作。') : null,
       sect('待裁示的會議結論', t.rulings, '主持人寫好結論，等你按「核准執行／修正後核准／不通過」。', el('ul', { class: 'mlist' }, ...t.rulings.map(q => meetRow(q, '待裁示', 'st-awaiting_approval', `${(q.minutes.actions || []).length} 項待辦`)))),
       sect('待核准的指令', t.approvals, '對外寄信、公開發布、花錢、以老師名義對外承諾的工作會停在這裡等你。', el('ul', { class: 'clist' }, ...t.approvals.map(cmdRow))),
+      sect('待核准的手冊新版', t.handbook, m.hr.docs.filter(d => d.approval).map(d => `《${d.title}》`).join('、') + ' 的新版要你核准才生效；核准前代理人照舊版做。',
+        el('ul', { class: 'mlist' }, ...t.handbook.map(x => el('li', {}, el('button', { class: 'mrow', type: 'button', onclick: () => { hrPick[x.d.doc] = x.v.version; openHr('doc:' + x.d.doc); } },
+          el('span', { class: 'st st-awaiting_approval' }, '待核准'), el('b', {}, `《${x.d.title}》v${x.v.version}`), el('span', { class: 'muted' }, `${isTeacherP(x.v.by) ? '老師' : partyName(x.v.by)}・${rel(x.v.t)}`)))))),
+      sect('可能重複的工作', t.dups, '不同代理人最近 7 天自己開的工作主題很像。指定一位負責，另一位會收到交接指令；不是重複就按「不是重複」。', el('ul', { class: 'clist' }, ...t.dups.map(d => dupItem(d, m)))),
+      hrNote('dups'),
       sect('待核准的會議請求', t.reqs, null, el('ul', { class: 'clist' }, ...t.reqs.map(r => reqItem(r, m)))),
       sect('待核准的專案請求', t.projReqs, null, el('ul', { class: 'clist' }, ...t.projReqs.map(r => projReqItem(r, m)))),
       sect('卡住的指令', t.blocked, '代理人回報做不下去，回報說明裡通常寫了要你回答或提供什麼。', el('ul', { class: 'clist' }, ...t.blocked.map(cmdRow))),
@@ -1236,6 +1355,327 @@ ${rosterLines(me)}
     host.querySelector('.d-body').scrollTop = scroll;
     if (!host.contains(document.activeElement)) closeBtn.focus();
   }
+  // ---------- 人資頁（2026-12-13）：手冊（新人培訓、在職教育）、已讀與報到、公告、修訂提議、可能重複的工作 ----------
+  // 手冊是代理人寫的 Markdown：只認標題、清單、表格、引言、程式碼、粗體、連結，一律當文字建 DOM（不用 innerHTML）
+  const MD_ESC = /\\([\\`*_{}\[\]()#+\-.!|>~])/g;
+  function mdInline(s) {
+    const out = [], txt = t => t.replace(MD_ESC, '$1'), re = /\*\*([^*]+)\*\*|\*([^*\s][^*]*?)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s)）」』<>]+)/g;
+    let i = 0, mt;
+    while ((mt = re.exec(s))) {
+      if (mt.index > i) out.push(txt(s.slice(i, mt.index)));
+      if (mt[1] != null) out.push(el('b', {}, txt(mt[1])));
+      else if (mt[2] != null) out.push(el('em', {}, txt(mt[2])));
+      else if (mt[3] != null) out.push(el('code', {}, mt[3]));
+      else if (mt[4] != null) out.push(el('a', { href: mt[5], target: '_blank', rel: 'noopener' }, txt(mt[4])));
+      else out.push(el('a', { href: mt[6], target: '_blank', rel: 'noopener' }, mt[6]));
+      i = re.lastIndex;
+    }
+    if (i < s.length) out.push(txt(s.slice(i)));
+    return out;
+  }
+  function mdTable(rows) {
+    const isSep = r => /-/.test(r) && !r.replace(/[|:\-\s]/g, '');
+    const cells = r => r.replace(/\\\|/g, '\u0000').replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.replace(/\u0000/g, '|').trim());
+    const head = rows.length > 1 && isSep(rows[1]), t = el('table', { class: 'md-table' });
+    rows.filter(r => !isSep(r)).forEach((r, k) => t.append(el('tr', {}, ...cells(r).map(c => el(k === 0 && head ? 'th' : 'td', {}, ...mdInline(c))))));
+    return el('div', { class: 'md-tw' }, t);
+  }
+  function mdView(text) {
+    const box = el('div', { class: 'md' }), lines = String(text || '').replace(/\r/g, '').split('\n');
+    let para = [], list = null, i = 0;
+    const flush = () => { if (para.length) { const p = el('p'); para.forEach((t, k) => { if (k) p.append(el('br')); p.append(...mdInline(t)); }); box.append(p); para = []; } list = null; };
+    while (i < lines.length) {
+      const raw = lines[i].replace(/\t/g, '    '), line = raw.trim();
+      if (!line) { flush(); i++; continue; }
+      if (/^```/.test(line)) { flush(); const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i].trim())) buf.push(lines[i++]); i++; box.append(el('pre', {}, el('code', {}, buf.join('\n')))); continue; }
+      let mt = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (mt) { flush(); box.append(el(mt[1].length === 1 ? 'h3' : mt[1].length === 2 ? 'h4' : 'h5', {}, ...mdInline(mt[2].replace(/\s+#+$/, '')))); i++; continue; }
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(line)) { flush(); box.append(el('hr')); i++; continue; }
+      if (line.startsWith('|')) { flush(); const rows = []; while (i < lines.length && lines[i].trim().startsWith('|')) rows.push(lines[i++].trim()); box.append(mdTable(rows)); continue; }
+      if (line.startsWith('>')) { flush(); const q = el('blockquote'); let k = 0; while (i < lines.length && lines[i].trim().startsWith('>')) { if (k++) q.append(el('br')); q.append(...mdInline(lines[i++].trim().replace(/^>\s?/, ''))); } box.append(q); continue; }
+      mt = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(raw);
+      if (mt) {
+        if (para.length) flush();
+        if (!list) { list = el('ul', { class: 'md-list' }); box.append(list); }
+        const num = /\d/.test(mt[2]);
+        list.append(el('li', { class: 'lv' + Math.min(3, Math.floor(mt[1].length / 2)) + (num ? ' num' : '') }, num ? mt[2] + ' ' : null, ...mdInline(mt[3]))); i++; continue;
+      }
+      if (list && /^\s{2,}/.test(raw)) { list.lastChild.append(el('br'), ...mdInline(line)); i++; continue; }   // 清單項目的續行
+      list = null; para.push(line); i++;
+    }
+    flush();
+    return box;
+  }
+  const HR = CFG.hr && CFG.hr.account ? { account: String(CFG.hr.account).trim().toLowerCase(), team: String(CFG.hr.team || '') } : null;
+  const hrName = () => HR ? partyName(HR) : '還沒指定';
+  const day5 = s => { const t = typeof s === 'number' ? s : parseTime14(s); return isNaN(t) || !t ? '—' : fmtFull.format(t).slice(5, 10); };
+  const hrNote = where => hrMsg && hrMsg.where === where ? el('p', { class: 'm-status ' + (hrMsg.bad ? 'bad' : 'ok'), 'aria-live': 'polite' }, hrMsg.text) : null;
+  const RCPT_FMT = '【手冊回條】\n手冊：（doc 代號，例如 boss）\n版本：（數字）\n心得：（一句話：讀完之後我會怎麼做，50 字內）';
+  function hbPrompt(a, list) {
+    return `【手冊】\n給：${a.nick}\n下面是劉老師研究室的必讀手冊（老闆的習慣、研究、教學、協作規則）。請讀完，之後工作照著做；手冊和老師當下的指示不一樣時，以老師的指示為準。\n\n` +
+      list.map(d => `《${d.title}》v${d.effective.version}（doc：${d.doc}）\n\n${d.effective.o.body || '（看板沒有載入這一版的內容，請老師到 Drive 開原檔）'}`).join('\n\n──────────\n\n') +
+      `\n\n讀完每一份，各回一段（手冊與版本原樣複製）：\n${RCPT_FMT}`;
+  }
+  const hbCopyButton = a => { const miss = a.reads.filter(r => r.st === 'no' || r.st === 'old').map(r => r.d);
+    return miss.length ? el('button', { class: 'btn sm', type: 'button', onclick: () => copyText(hbPrompt(a, miss), 'hb:' + a.key, `已複製 ${miss.length} 份手冊給「${a.nick}」，貼到它的對話；它的【手冊回條】貼回 ${a.nick} 側欄的「代貼」。`) }, `複製手冊給 ${a.nick}（${miss.length} 份）`) : null; };
+  // 人物側欄的「人資」：讀了哪些必讀手冊、自我介紹
+  function hrBox(a, m) {
+    if (!m.hr.on) return null;
+    const reads = a.reads.filter(r => r.st !== 'none'), it = a.intro && a.intro.o;
+    if (!reads.length && !it) return null;
+    return el('div', { class: 'sect' }, el('h2', {}, '人資'),
+      reads.length ? el('div', { class: 'chiplist' }, ...reads.map(r => el('button', { class: 'mchip' + (r.st === 'ok' ? ' ok' : ''), type: 'button', title: r.d.title, onclick: () => openHr('doc:' + r.d.doc) },
+        (r.st === 'ok' ? '✓ ' : r.st === 'old' ? '舊版 ' : '還沒讀 ') + `《${hbShort(r.d)}》v${r.d.effective.version}`))) : null,
+      it ? el('p', { class: 'hint' }, '自我介紹：' + [it.role, it.tools ? '專長與工具：' + it.tools : '', it.note].filter(Boolean).map(String).join('；')) : el('p', { class: 'hint' }, '還沒寫自我介紹（開工時從今日簡報會看到）。'),
+      a.ext && isAdmin ? el('div', { class: 'm-row' }, hbCopyButton(a)) : null, a.ext ? copyNote('hb:' + a.key) : null);
+  }
+  function renderHrDrawer(m) {
+    const host = $('drawerHost'), hr = m.hr, closeBtn = el('button', { class: 'close', type: 'button', 'aria-label': '關閉', onclick: closeDrawer }, '×');
+    const key = String(hrOpen).startsWith('doc:') ? String(hrOpen).slice(4) : '', d = key ? hr.docs.find(x => x.doc === key) : null;
+    const viewKey = d ? 'doc:' + d.doc : 'list', scroll = viewKey === hrLastView ? host.querySelector('.d-body')?.scrollTop || 0 : 0; hrLastView = viewKey;
+    let body;
+    if (state.public) body = el('div', { class: 'form' }, el('p', { class: 'hint warn' }, '手冊是老師的個人資料，公開精簡版不顯示。按右上角「輸入讀取密碼」看完整內容。'));
+    else if (!state.hdocs) body = el('div', { class: 'form' }, el('p', { class: 'hint warn' }, 'Apps Script 還是舊版，讀不到「手冊」資料夾。請把 repo 的 apps-script/Code.gs 整份貼到 Apps Script，部署新版本（管理部署作業 → 編輯 → 新版本），再在編輯器執行一次 setup()。'));
+    else body = d ? hbDocView(d, m) : hrListView(m);
+    const sub = d ? `${d.required ? '必讀' : '選讀'}・${d.approval ? '新版要你核准才生效' : '人資整併後直接生效'}` + (d.effective ? `・目前 v${d.effective.version}` : '・還沒有生效的版本')
+      : `人資：${hrName()}（兼任）・必讀手冊 ${hr.docs.filter(x => x.required).length} 份`;
+    host.replaceChildren(
+      el('div', { class: 'scrim', onclick: closeDrawer }),
+      el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'hTitle' },
+        el('div', { class: 'd-head' },
+          d ? el('button', { class: 'btn sm', type: 'button', onclick: () => { hrOpen = 'list'; hrEdit = null; hrMsg = null; render(); } }, '‹ 人資') : null,
+          el('div', { class: 'd-title' }, el('span', { class: 'r-topic', id: 'hTitle' }, d ? `《${d.title}》` : '人資'), el('span', { class: 'sub' }, sub)),
+          el('div', { class: 'd-tools' }, closeBtn)),
+        el('div', { class: 'd-body' }, body)));
+    host.querySelector('.d-body').scrollTop = scroll;
+    if (!host.contains(document.activeElement)) closeBtn.focus();
+  }
+  function hrListView(m) {
+    const hr = m.hr;
+    return el('div', {},
+      el('p', { class: 'hint' }, `人資負責新人培訓與在職教育：代理人每次開工先讀「今日簡報」（公告、還沒讀的手冊、名冊、工作地圖），讀完手冊留回條；工作中發現老師的新習慣或新規則，就在手冊資料夾提「修訂提議」，由人資（${hrName()}）整併成新版。`),
+      el('div', { class: 'm-row' }, state.brief ? el('a', { class: 'btn sm', href: state.brief, target: '_blank', rel: 'noopener' }, '打開今日簡報 ↗') : null,
+        FOLDERS.handbook ? el('a', { class: 'btn sm', href: folderUrl(FOLDERS.handbook), target: '_blank', rel: 'noopener' }, '手冊資料夾 ↗') : null),
+      !isAdmin ? loginHint('要核准手冊、發公告、判定重複的工作，') : null,
+      annSection(hr),
+      el('div', { class: 'sect' }, el('h2', {}, '手冊'),
+        el('p', { class: 'hint' }, hr.docs.filter(x => x.approval).map(x => `《${x.title}》`).join('、') + ' 的新版要你核准才生效；其他的人資整併後直接生效，你看了不滿意可以退回。'),
+        el('ul', { class: 'mlist' }, ...hr.docs.map(x => hbRow(x, m)))),
+      readSection(m),
+      dupSection(m),
+      propSection(hr),
+      opBusy ? el('p', { class: 'm-status', 'aria-live': 'polite' }, opBusy) : null,
+      !opBusy && opMsg ? el('p', { class: 'm-status ' + (opMsg.bad ? 'bad' : 'ok'), 'aria-live': 'polite' }, opMsg.text) : null);
+  }
+  function hbRow(d, m) {
+    const e = d.effective, p = d.pending[d.pending.length - 1], st = p ? ['st-awaiting_approval', `v${p.version} 等你核准`] : e ? VST[e.status] : ['st-new', '還沒有'];
+    const n = m.accounts.filter(a => readOf(m.hr, a.key, d) === 'ok').length, last = d.last;
+    return el('li', {}, el('button', { class: 'mrow', type: 'button', onclick: () => { if (p) hrPick[d.doc] = p.version; openHr('doc:' + d.doc); } },
+      el('span', { class: 'st ' + st[0] }, st[1]), el('b', {}, d.title),
+      el('span', { class: 'muted' }, (e ? `v${e.version}・${day5(e.t)}${d.required ? `・已讀 ${n}/${m.accounts.length}` : ''}` : '還沒有生效的版本') + (last && last.status === 'rejected' ? `・v${last.version} 被退回` : ''))));
+  }
+  function readSection(m) {
+    const hr = m.hr, req = hr.docs.filter(d => d.required);
+    if (!m.accounts.length || !req.length) return null;
+    const cell = st => st === 'ok' ? el('td', { class: 'rd ok', title: '讀過目前的版本' }, '✓') : st === 'old' ? el('td', { class: 'rd old', title: '只讀過舊版' }, '舊')
+      : st === 'none' ? el('td', { class: 'rd', title: '還沒有生效的版本' }, '') : el('td', { class: 'rd no', title: '還沒讀' }, '—');
+    const rows = m.accounts.map(a => el('tr', {},
+      el('th', { scope: 'row' }, el('button', { class: 'linkbtn', type: 'button', onclick: () => openDrawer(a.key) }, a.nick), el('small', {}, a.team ? a.team.label : '')),
+      ...req.map(d => cell(readOf(hr, a.key, d))),
+      el('td', { class: 'rd ' + (a.intro ? 'ok' : 'no'), title: a.intro ? '寫過自我介紹' : '還沒寫自我介紹' }, a.intro ? '✓' : '—')));
+    const ext = isAdmin ? m.accounts.filter(a => a.ext && a.unread) : [];
+    return el('div', { class: 'sect' }, el('h2', {}, '已讀與報到'),
+      el('p', { class: 'hint' }, '✓ 讀過目前的版本、舊 只讀過舊版、— 還沒讀。代理人開工時從今日簡報看到自己還沒讀哪些，讀完在手冊資料夾留回條；新人第一次來還會寫自我介紹。'),
+      el('div', { class: 'md-tw' }, el('table', { class: 'readgrid' },
+        el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, '代理人'), ...req.map(d => el('th', { scope: 'col', title: d.title }, hbShort(d))), el('th', { scope: 'col' }, '介紹'))),
+        el('tbody', {}, ...rows))),
+      ext.length ? el('p', { class: 'hint' }, '其他 AI 沒辦法自己來讀的：把手冊複製給它，再把它的【手冊回條】貼回它側欄的「代貼」。') : null,
+      ext.length ? el('div', { class: 'm-row' }, ...ext.map(hbCopyButton)) : null,
+      ...ext.map(a => copyNote('hb:' + a.key)));
+  }
+  function annSection(hr) {
+    const list = hr.announcements;
+    let form = null;
+    if (isAdmin) {
+      const ta = el('textarea', { id: 'annText', rows: '2', maxlength: '500', placeholder: '例如：這週起簡報一律用 Forest 風格，有疑問先問人資' }); ta.value = annDraft.text;
+      ta.addEventListener('input', () => { annDraft.text = ta.value; });
+      const days = el('select', { id: 'annDays', 'aria-label': '公告幾天' }, ...[1, 3, 7, 14, 30].map(n => { const o = el('option', { value: String(n) }, `${n} 天`); if (n === annDraft.days) o.selected = true; return o; }));
+      days.addEventListener('change', () => { annDraft.days = Number(days.value); });
+      form = el('div', { class: 'form' }, el('label', { for: 'annText' }, '發公告（放在今日簡報最上面，代理人開工時都會看到）'), ta,
+        el('div', { class: 'm-row' }, el('label', { for: 'annDays' }, '公告'), days,
+          el('button', { class: 'btn sm primary', type: 'button', disabled: hrBusy ? '' : null, onclick: postAnn }, hrBusy === 'ann' ? '送出中…' : '發布公告')),
+        hrNote('ann'));
+    }
+    return el('div', { class: 'sect' }, el('h2', {}, '公告', list.length ? el('span', { class: 'badge' }, String(list.length)) : null),
+      list.length ? el('ul', { class: 'clist' }, ...list.map(x => el('li', {},
+        el('div', { class: 'c-row' }, el('span', { class: 'muted' }, `${fmtFull.format(x.t).slice(5)} 發布・到 ${day5(x.until)}`)),
+        el('p', { class: 'r-content' }, x.text),
+        isAdmin ? el('div', { class: 'm-row' }, armed('ann:' + x.id, '撤下', '確定撤下？', () => trashFiles([x.id]), 'btn sm danger')) : null))) : el('p', { class: 'hint' }, '目前沒有公告。'),
+      form);
+  }
+  async function postAnn() {
+    if (!isAdmin || hrBusy) return;
+    const text = annDraft.text.trim();
+    if (!text) { hrMsg = { where: 'ann', bad: true, text: '請先寫公告內容。' }; render(); return; }
+    if (document.activeElement) document.activeElement.blur();
+    hrBusy = 'ann'; hrMsg = null; render();
+    try { const r = await api('postAnnouncement', { text, days: annDraft.days }); putFile(state.hfiles, r.file); lsSet(LS_CACHE, JSON.stringify(state));
+      annDraft = { text: '', days: 7 }; hrMsg = { where: 'ann', text: '已發布。今日簡報已經更新，代理人下次開工會看到。' }; }
+    catch (e) { hrMsg = { where: 'ann', ...sendError(e) }; }
+    hrBusy = ''; render();
+  }
+  // 可能重複的工作：指定一位負責（另一位收到交接指令），或判定不是重複
+  function dupItem(d, m) {
+    const sig = dupSig(d), nk = 'dup:' + sig, side = s => `${partyName(s)}「${s.topic}」（${day5(s.first)} 開始${s.last && s.last !== s.first ? `，最近 ${day5(s.last)}` : ''}）`;
+    let note = null;
+    if (isAdmin) { note = el('input', { type: 'text', maxlength: '300', placeholder: '補充（可空白）：例如 投影片歸 A、影片歸 B', 'aria-label': '給雙方的補充', value: hbNote[nk] || '' });
+      note.addEventListener('input', () => { hbNote[nk] = note.value; }); }
+    return el('li', {},
+      el('div', { class: 'c-row' }, el('span', { class: 'st st-awaiting_approval' }, `主題相似 ${Math.round((Number(d.score) || 0) * 100)}%`)),
+      el('p', { class: 'c-note' }, 'A　' + side(d.a)), el('p', { class: 'c-note' }, 'B　' + side(d.b)),
+      isAdmin ? el('div', { class: 'm-row' }, note) : null,
+      isAdmin ? el('div', { class: 'm-row' },
+        armed('do:a:' + sig, `A ${partyBare(d.a)} 負責`, `確定？${partyBare(d.b)} 會收到交接指令`, () => decideDup(d, 'owner', 'a'), 'btn sm primary'),
+        armed('do:b:' + sig, `B ${partyBare(d.b)} 負責`, `確定？${partyBare(d.a)} 會收到交接指令`, () => decideDup(d, 'owner', 'b'), 'btn sm primary'),
+        armed('do:n:' + sig, '不是重複', '確定不是重複？', () => decideDup(d, 'not_dup'), 'btn sm')) : null,
+      hrNote(nk));
+  }
+  function dupSection(m) {
+    const list = m.hr.dups, done = m.hr.decisions.filter(x => Date.now() - x.t < 30 * 86400e3).slice(0, 10);
+    return el('div', { class: 'sect' }, el('h2', {}, '可能重複的工作', list.length ? el('span', { class: 'badge' }, String(list.length)) : null),
+      el('p', { class: 'hint' }, '不同代理人最近 7 天自己開的工作（不含指令、會議）主題很像。指定一位負責，另一位會收到交接指令，把做好的部分交過去；不是重複就按「不是重複」。'),
+      list.length ? el('ul', { class: 'clist' }, ...list.map(d => dupItem(d, m))) : el('p', { class: 'hint' }, '目前沒有。'),
+      hrNote('dups'),
+      done.length ? el('details', {}, el('summary', {}, `最近判定過的（${done.length}）`), el('ul', { class: 'clist' }, ...done.map(x => { const o = x.o;
+        return el('li', {}, el('div', { class: 'c-row' }, el('span', { class: 'st ' + (o.decision === 'owner' ? 'st-done' : 'st-cancelled') }, o.decision === 'owner' ? `${partyName(o.owner)} 負責` : '不是重複'), el('span', { class: 'muted' }, day5(x.t))),
+          el('p', { class: 'c-note' }, `${partyName(o.a)}「${(o.a || {}).topic || ''}」↔ ${partyName(o.b)}「${(o.b || {}).topic || ''}」` + (o.command_id ? `；交接指令 ${o.command_id}` : '') + (o.note ? `；${o.note}` : ''))); }))) : null);
+  }
+  async function decideDup(d, decision, owner) {
+    const sig = dupSig(d), nk = 'dup:' + sig; if (!isAdmin || hrBusy) return;
+    if (document.activeElement) document.activeElement.blur();
+    hrBusy = nk; hrMsg = null; render();
+    const side = s => ({ account: s.account, team: s.team, topic: s.topic });
+    try { const r = await api('decideDuplicate', { a: side(d.a), b: side(d.b), decision, owner: owner || null, owner_name: owner ? partyBare(d[owner]) : '', note: (hbNote[nk] || '').trim() });
+      putFile(state.hfiles, r.file); if (r.command) putFile(state.cfiles, r.command); dupDone.add(sig); delete hbNote[nk]; lsSet(LS_CACHE, JSON.stringify(state));
+      const other = owner === 'a' ? d.b : d.a;
+      hrMsg = { where: 'dups', text: decision === 'owner' ? `已指定 ${partyName(d[owner])} 負責「${d[owner].topic}」；${partyName(other)} 收到交接指令${r.command ? ' ' + r.command.data.command_id : ''}，會把做好的部分交過去。` : '已標為不是重複，之後這兩件不會再列出。' }; }
+    catch (e) { hrMsg = { where: nk, ...sendError(e) }; }
+    hrBusy = ''; render();
+  }
+  const KIND_H = { add: '新增', fix: '修正', remove: '刪除' };
+  function propItem(p, hr) {
+    const d = hr.docs.find(x => x.doc === p.doc), o = p.o;
+    const st = p.state === 'merged' ? (p.inPending ? ['st-awaiting_approval', `併入 v${p.version}，等你核准`] : ['st-done', `已併入 v${p.version}`])
+      : p.state === 'declined' ? ['st-declined', `不採用（v${p.version}）`] : ['st-in_progress', '等人資整併'];
+    return el('li', {},
+      el('div', { class: 'c-row' }, el('span', { class: 'st ' + st[0] }, st[1]), el('b', {}, partyName(p.from)), el('span', {}, `《${d ? d.title : p.doc}》${o.section ? '・' + o.section : ''}`), el('span', { class: 'muted' }, rel(p.t))),
+      el('p', { class: 'r-content' }, (KIND_H[o.kind] ? KIND_H[o.kind] + '：' : '') + String(o.text || '')),
+      o.evidence ? el('p', { class: 'hint' }, `根據（${o.source || '—'}）：${o.evidence}`) : null,
+      p.state === 'declined' && p.reason ? el('p', { class: 'hint' }, '人資：' + p.reason) : null);
+  }
+  function propSection(hr, doc) {
+    const all = hr.proposals.filter(p => !doc || p.doc === doc), open = all.filter(p => p.state === 'pending' || p.inPending), done = all.filter(p => !(p.state === 'pending' || p.inPending)).slice(0, 12);
+    if (!all.length) return doc ? null : el('div', { class: 'sect' }, el('h2', {}, '修訂提議'),
+      el('p', { class: 'hint' }, `還沒有人提。代理人工作中發現老師的新習慣、新規則，或手冊寫錯了，會在手冊資料夾提「修訂提議」，人資（${hrName()}）每天整併一次。`));
+    return el('div', { class: 'sect' }, el('h2', {}, '修訂提議', open.length ? el('span', { class: 'badge' }, String(open.length)) : null),
+      doc ? null : el('p', { class: 'hint' }, `代理人提、人資（${hrName()}）整併：同一份手冊每天最多出一個新版。`),
+      open.length ? el('ul', { class: 'clist' }, ...open.map(p => propItem(p, hr))) : el('p', { class: 'hint' }, '目前沒有等整併的提議。'),
+      done.length ? el('details', {}, el('summary', {}, `已處理（最近 ${done.length} 則）`), el('ul', { class: 'clist' }, ...done.map(p => propItem(p, hr)))) : null);
+  }
+  // 一份手冊：版本、狀態、內容、誰讀過；管理模式可以核准、不核准、退回、自己寫新版
+  function hbDocView(d, m) {
+    const hr = m.hr, list = d.versions, writing = hrEdit && hrEdit.mode === 'write' && hrEdit.doc === d.doc;
+    if (!list.length) return el('div', {},
+      el('p', { class: 'hint' }, `還沒有任何版本。人資（${hrName()}）會依代理人的修訂提議寫第一版${isAdmin ? '；你也可以直接寫' : ''}。`),
+      isAdmin && !writing ? el('div', { class: 'm-row' }, el('button', { class: 'btn sm', type: 'button', onclick: () => { hrEdit = { mode: 'write', doc: d.doc }; verDraft[d.doc] = { body: '', changes: '' }; hrMsg = null; render(); } }, '直接寫第一版')) : null,
+      writing ? hbEditor(d) : null, hrNote('hb'), propSection(hr, d.doc));
+    const v = list.find(x => x.version === hrPick[d.doc]) || d.pending[d.pending.length - 1] || d.effective || list[list.length - 1];
+    const st = VST[v.status] || VST.pending, nk = `rej:${d.doc}:${v.version}`, rejecting = hrEdit && hrEdit.mode === 'reject' && hrEdit.key === nk;
+    const chips = list.length > 1 ? el('div', { class: 'chiplist' }, ...list.slice().reverse().map(x => { const s = VST[x.status] || VST.pending;
+      return el('button', { class: 'mchip vchip ' + s[0], type: 'button', 'aria-pressed': String(x === v), onclick: () => { hrPick[d.doc] = x.version; hrEdit = null; hrMsg = null; render(); } }, `v${x.version}・${s[1]}`); })) : null;
+    const notice = v.status === 'pending' ? `這一版還沒生效，代理人照 ${d.effective ? 'v' + d.effective.version : '舊的做法'} 做。核准後馬上生效。`
+      : v.status === 'rejected' ? `老師${d.approval ? '不核准' : '退回'}（${day5(v.decidedAt)}）：${v.note || '（沒寫原因）'}。人資下一版會照這個改${d.effective ? `；目前用 v${d.effective.version}` : ''}。`
+      : v.status === 'superseded' ? '這一版還沒核准就被新版取代了。'
+      : v !== d.effective ? `這是舊版；目前生效的是 v${d.effective ? d.effective.version : '—'}。`
+      : d.pending.length ? `v${d.pending[d.pending.length - 1].version} 等你核准，按上面的版本切換過去看。` : '';
+    const canReject = isAdmin && !isTeacherP(v.by) && (v.status === 'pending' || (v === d.effective && ['approved', 'auto'].includes(v.status)));
+    const acts = isAdmin && !rejecting && !writing ? el('div', { class: 'm-row' },
+      v.status === 'pending' ? armed('hap:' + nk, `核准 v${v.version}`, '確定核准？馬上生效', () => decideHb(d, v, 'approved'), 'btn sm primary') : null,
+      canReject ? el('button', { class: 'btn sm danger', type: 'button', onclick: () => { hrEdit = { mode: 'reject', key: nk }; hrMsg = null; render(); } }, v.status === 'pending' ? '不核准…' : '退回…') : null,
+      v.o.body && !v.o.trimmed ? el('button', { class: 'btn sm', type: 'button', onclick: () => { hrEdit = { mode: 'write', doc: d.doc }; verDraft[d.doc] = { body: v.o.body, changes: '' }; hrMsg = null; render(); } }, '以這版為底寫新版') : null) : null;
+    let rejectBox = null;
+    if (rejecting) {
+      const t = el('textarea', { id: 'hbRej', rows: '3', placeholder: v.status === 'pending' ? '哪裡要改？人資下一版會照這個改' : '為什麼退回？退回後先用上一版，人資照原因改' }); t.value = hbNote[nk] || '';
+      t.addEventListener('input', () => { hbNote[nk] = t.value; });
+      rejectBox = el('div', { class: 'sect cmdbox' }, el('h2', {}, v.status === 'pending' ? `不核准 v${v.version}` : `退回 v${v.version}`), el('label', { for: 'hbRej', class: 'hint' }, '原因（必填）'), t,
+        el('div', { class: 'm-row' }, el('button', { class: 'btn sm danger', type: 'button', disabled: hrBusy ? '' : null, onclick: () => decideHb(d, v, 'rejected') }, hrBusy === 'hb' ? '送出中…' : '確定'),
+          el('button', { class: 'btn sm', type: 'button', onclick: () => { hrEdit = null; hrMsg = null; render(); } }, '取消')));
+    }
+    const latest = new Map(); for (const r of hr.receipts.filter(r => r.doc === d.doc && r.version === v.version).sort((a, b) => a.t - b.t)) latest.set(r.key, r);
+    const readers = [...latest.values()].reverse(), missing = v === d.effective && d.required ? m.accounts.filter(a => readOf(hr, a.key, d) !== 'ok') : [];
+    const by = isTeacherP(v.by) ? '老師' : partyName(v.by);
+    return el('div', {},
+      el('div', { class: 'sect' }, chips,
+        el('div', { class: 'c-row' }, el('span', { class: 'st ' + st[0] }, st[1]), el('span', { class: 'muted' }, `v${v.version}・${fmtFull.format(v.t)}・${by} 寫的`)),
+        notice ? el('p', { class: 'hint' + (v.status === 'rejected' ? ' warn' : '') }, notice) : null,
+        (v.o.changes || []).length ? el('ul', { class: 'hb-changes' }, ...v.o.changes.map(c => el('li', {}, String(c)))) : null,
+        acts, hrNote('hb')),
+      rejectBox, writing ? hbEditor(d) : null,
+      el('div', { class: 'sect' }, el('h2', {}, '內容'),
+        v.o.body && !v.o.trimmed ? mdView(v.o.body) : el('p', { class: 'hint' }, '這一版是舊版，看板沒有載入內容。', el('a', { href: v.viewUrl, target: '_blank', rel: 'noopener' }, '到 Drive 看原檔 ↗'))),
+      el('div', { class: 'sect' }, el('h2', {}, `讀過這一版（${readers.length}）`),
+        readers.length ? el('ul', { class: 'clist' }, ...readers.map(r => el('li', {}, el('div', { class: 'c-row' }, el('b', {}, partyName(r.by)), el('span', { class: 'muted' }, rel(r.t))), r.note ? el('p', { class: 'c-note' }, r.note) : null)))
+          : el('p', { class: 'hint' }, '還沒有人讀這一版。'),
+        missing.length ? el('p', { class: 'hint' }, '還沒讀：' + missing.map(a => a.nick).join('、')) : null),
+      propSection(hr, d.doc),
+      isAdmin ? el('p', { class: 'hint' }, el('a', { href: v.viewUrl, target: '_blank', rel: 'noopener' }, `v${v.version} 的原始 JSON ↗`)) : null);
+  }
+  function hbEditor(d) {
+    const dr = verDraft[d.doc] || (verDraft[d.doc] = { body: '', changes: '' });
+    const ta = el('textarea', { id: 'hbBody', rows: '14', placeholder: '用 Markdown 寫：# 標題、- 清單、| 表格 |。不要寫密碼、帶金鑰的連結或學生個資。' }); ta.value = dr.body;
+    ta.addEventListener('input', () => { dr.body = ta.value; });
+    const ch = el('textarea', { id: 'hbCh', rows: '2', placeholder: '這一版改了什麼（一行一項），例如：補上週三下午不排會議' }); ch.value = dr.changes;
+    ch.addEventListener('input', () => { dr.changes = ch.value; });
+    return el('div', { class: 'sect cmdbox form' }, el('h2', {}, `寫新版（v${(d.last ? d.last.version : 0) + 1}）`),
+      el('p', { class: 'hint' }, '你寫的版本直接生效，不用核准；人資之後整併修訂提議時會以這一版為底。'),
+      el('label', { for: 'hbBody' }, '內容'), ta, el('label', { for: 'hbCh' }, '改了什麼'), ch,
+      el('div', { class: 'm-row' }, el('button', { class: 'btn sm primary', type: 'button', disabled: hrBusy ? '' : null, onclick: () => saveHb(d) }, hrBusy === 'ver' ? '送出中…' : '存成新版'),
+        el('button', { class: 'btn sm', type: 'button', onclick: () => { hrEdit = null; hrMsg = null; render(); } }, '取消')),
+      hrNote('ver'));
+  }
+  async function decideHb(d, v, decision) {
+    const nk = `rej:${d.doc}:${v.version}`, note = (hbNote[nk] || '').trim(); if (!isAdmin || hrBusy) return;
+    if (decision === 'rejected' && !note) { hrMsg = { where: 'hb', bad: true, text: '請寫原因，人資會照原因修改。' }; render(); return; }
+    if (document.activeElement) document.activeElement.blur();
+    hrBusy = 'hb'; hrMsg = null; render();
+    try { const r = await api('decideHandbook', { doc: d.doc, version: v.version, decision, note }); putFile(state.hfiles, r.file); lsSet(LS_CACHE, JSON.stringify(state));
+      delete hbNote[nk]; hrEdit = null;
+      hrMsg = { where: 'hb', text: decision === 'approved' ? `已核准 v${v.version}，馬上生效；代理人下次開工會讀新版。` : `已${v.status === 'pending' ? '不核准' : '退回'} v${v.version}，人資下次會照原因改。` }; }
+    catch (e) { hrMsg = { where: 'hb', ...sendError(e) }; }
+    hrBusy = ''; render();
+  }
+  async function saveHb(d) {
+    const dr = verDraft[d.doc]; if (!isAdmin || hrBusy || !dr) return;
+    if (!dr.body.trim()) { hrMsg = { where: 'ver', bad: true, text: '內容是空的。' }; render(); return; }
+    if (document.activeElement) document.activeElement.blur();
+    hrBusy = 'ver'; hrMsg = null; render();
+    try { const r = await api('createHandbookVersion', { doc: d.doc, title: d.title, body: dr.body.trim(), changes: dr.changes.split('\n').map(x => x.trim()).filter(Boolean) });
+      putFile(state.hfiles, r.file); lsSet(LS_CACHE, JSON.stringify(state)); delete verDraft[d.doc]; hrEdit = null; hrPick[d.doc] = r.file.data.version;
+      hrMsg = { where: 'hb', text: `已存成 v${r.file.data.version}，馬上生效；代理人下次開工會讀新版。` }; }
+    catch (e) { hrMsg = { where: 'ver', ...sendError(e) }; }
+    hrBusy = ''; render();
+  }
+  // 名冊同步：config.js 的代理人、人資、離開天數，管理模式下和雲端最新一份不同就自動存一份（今日簡報照它列名冊與人資）
+  const ROSTER = { hr: HR, dismiss_days: DISMISS_DAYS, agents: (CFG.agents || []).filter(x => x && x.account && x.team).map(x => ({ name: x.nick || String(x.account).split('@')[0],
+    account: String(x.account).trim().toLowerCase(), team: String(x.team), role: x.role || '', ext: !!x.ext, keep: !!x.keep, hide: !!x.hide })) };
+  const ROSTER_HASH = (() => { const s = JSON.stringify(ROSTER); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return 'r' + (h >>> 0).toString(36) + '-' + ROSTER.agents.length; })();
+  let rosterAt = 0;
+  async function syncRoster() {
+    if (!isAdmin || state.public || !state.hdocs || !ROSTER.agents.length || state.rosterHash === ROSTER_HASH || Date.now() - rosterAt < 10 * 60e3) return;
+    rosterAt = Date.now();
+    try { const r = await api('syncRoster', { hash: ROSTER_HASH, ...ROSTER }); if (r.file) putFile(state.hfiles, r.file); state.rosterHash = ROSTER_HASH; lsSet(LS_CACHE, JSON.stringify(state)); render(); }
+    catch (e) { console.warn('名冊同步失敗', e); }
+  }
   // ---------- admin sign-in (password is checked by the Apps Script; kept only in this browser) ----------
   function renderAdminDrawer(m) {
     const host = $('drawerHost');
@@ -1244,7 +1684,7 @@ ${rosterLines(me)}
     if (isAdmin) body = el('div', { class: 'form' },
       el('p', { class: 'hint' }, '這個瀏覽器已進入管理模式：可以發起會議、以老師身分發言、下指令、核准指令，以及在人物側欄按「管理」改 TEAM 或移除紀錄。'),
       el('div', { class: 'sect' }, el('h2', {}, '等你處理的事', m && m.todo.n ? el('span', { class: 'badge' }, String(m.todo.n)) : null),
-        el('p', { class: 'hint' }, '待裁示的結論、待核准的指令與請求、卡住或拖太久的指令、逾期的會議、沒填 TEAM 的紀錄，都集中在「老師待辦」。'),
+        el('p', { class: 'hint' }, '待裁示的結論、待核准的指令與請求、待核准的手冊新版、可能重複的工作、卡住或拖太久的指令、逾期的會議、沒填 TEAM 的紀錄，都集中在「老師待辦」。'),
         el('div', { class: 'm-row' }, el('button', { class: 'btn primary', type: 'button', onclick: openTodo }, '打開老師待辦'))),
       el('div', { class: 'm-row' }, el('button', { class: 'btn', type: 'button', onclick: () => { isAdmin = false; adminKey = ''; lsDel(LS_KEY); adminMsg = null; render(); } }, '登出管理模式')));
     else {
@@ -1252,7 +1692,7 @@ ${rosterLines(me)}
       inp.value = pwDraft.admin; inp.addEventListener('input', () => { pwDraft.admin = inp.value; });
       const go = async () => {
         if (!inp.value || adminBusy) return; adminBusy = true; adminMsg = null; const prev = adminKey; adminKey = inp.value;
-        try { await api('ping', {}); isAdmin = true; lsSet(LS_KEY, adminKey); pwDraft.admin = ''; adminMsg = { text: '已進入管理模式。' }; }
+        try { await api('ping', {}); isAdmin = true; lsSet(LS_KEY, adminKey); pwDraft.admin = ''; adminMsg = { text: '已進入管理模式。' }; syncRoster(); }
         catch (e) { adminKey = prev; adminMsg = { bad: true, text: apiMsg(e) }; }
         adminBusy = false; render();
       };
@@ -1446,7 +1886,7 @@ ${rosterLines(me)}
           el('div', { class: 'm-row' }, mt ? el('button', { class: 'btn sm', type: 'button', onclick: () => openMeetings(P.meetingId) }, '看會議紀錄（' + mt.msgs.length + ' 則發言）') : el('span', { class: 'hint' }, '會議紀錄：' + P.meetingId)))));
     if (!host.contains(document.activeElement)) closeBtn.focus();
   }
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && (openAccount || openMeet || adminOpen || planOpen || openProj)) closeDrawer(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && (openAccount || openMeet || adminOpen || planOpen || openProj || todoOpen || hrOpen)) closeDrawer(); });
 
   // ---------- status / notices ----------
   function setStatus(kind, text) {
@@ -1503,10 +1943,13 @@ ${rosterLines(me)}
         const meta = { id: f.id, title: f.title, modifiedTime: f.modified, viewUrl: 'https://drive.google.com/file/d/' + f.id + '/view' };
         return [f.id, { ...meta, rec: f.data ? parse(f.data, meta) : null }]; }));
       state.files = conv(d.records, parseRec); state.mfiles = conv(d.meetings, parseDoc); state.cfiles = conv(d.commands, parseDoc);
+      // 人資（2026-12-13）：手冊資料夾；舊版 Apps Script 沒有 handbook_docs（hdocs 留 null，人資頁提示要更新）
+      state.hfiles = conv(d.handbook, parseDoc); state.hdocs = Array.isArray(d.handbook_docs) ? d.handbook_docs : null;
+      state.dups = Array.isArray(d.dups) ? d.dups : []; state.rosterHash = String(d.roster_hash || ''); state.brief = String(d.brief || '');
       state.public = !!d.public; state.lastSync = Date.now(); state.lastFull = state.lastSync;
       lsSet(LS_CACHE, JSON.stringify(state));
       showNotice(null); blocked = false; syncing = false;
-      statusLine(); render();
+      statusLine(); render(); syncRoster();
     } catch (e) {
       syncing = false;
       setStatus('err', state.lastSync ? `更新失敗 · 資料為 ${fmtClock.format(state.lastSync)} 的版本` : '更新失敗');

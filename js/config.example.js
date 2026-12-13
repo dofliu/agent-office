@@ -4,8 +4,13 @@ window.AGENT_OFFICE_CONFIG = {
   // 你自己部署的 Apps Script 網頁應用程式網址（結尾是 /exec）。留空時看板會提示尚未設定資料來源。
   endpoint: '',
 
-  // Google Drive 三個資料夾的 ID（和 apps-script/Code.gs 的 FOLDERS 一樣）：給其他 AI 的排程提示詞用；留空時不顯示「複製排程提示詞」。
-  folders: { records: '', meetings: '', commands: '' },
+  // Google Drive 資料夾的 ID（和 apps-script/Code.gs 的 FOLDERS 一樣）：給其他 AI 的排程提示詞用；留空時不顯示「複製排程提示詞」。
+  // handbook 是人資的「手冊」資料夾、brief 是裡面的「今日簡報.md」：Apps Script 執行 setup() 時會自動建立，ID 印在執行紀錄裡，抄過來。
+  folders: { records: '', meetings: '', commands: '', handbook: '', brief: '' },
+
+  // （可省略）人資：負責把代理人的手冊修訂提議整併成新版的代理人（email＋TEAM，要在下面 agents 裡）。
+  // 管理者登入看板時，名冊（agents）與人資會自動同步到雲端，今日簡報照它列名冊與人資。
+  hr: { account: '', team: '' },
 
   // 辦公室座位的 TEAM 順序：同一個 TEAM 坐同一組桌、依這個順序排；沒列到的 TEAM 排在後面。
   officeTeams: ['TeamA', 'TeamB'],

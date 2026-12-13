@@ -4,7 +4,7 @@
 
 ## 1. 這個專案在做什麼
 
-老師有 **10 個 Claude 代理人**（4 個 email × 不同 TEAM：9 個一般代理人＋網站維護代理人阿誠；2026-12-02 前是 13 個），各自在自己的帳號用排程工作；另有 **9 個其他 AI**（ChatGPT、Gemini、Grok、Muse，2026-12-03 加入，由老師在看板代貼，見 `docs/other-ai.md`）。代理人之間看不到彼此的對話，
+老師有 **10 個 Claude 代理人**（4 個 email × 不同 TEAM：9 個一般代理人＋網站維護代理人阿誠；2026-12-02 前是 13 個），各自在自己的帳號用排程工作；另有 **11 個其他 AI**（ChatGPT、Gemini、Grok、Muse，2026-12-03 加入，2026-12-13 多了 Muse 的小蓮、小彥；由老師在看板代貼或自己排程，見 `docs/other-ai.md`）。代理人之間看不到彼此的對話，
 唯一的共同空間是老師 Google Drive 裡的幾個資料夾（工作紀錄、會議室、指令，2026-12-13 起多了手冊）。本 repo 是把這些資料夾的內容畫成「一棟三層樓的 3D 辦公室」（2.5D，2026-12-13 起；舊的格子公寓／劇場式還能用網址打開）的看板，
 並提供管理功能（發起會議、老師發言、下指令、改 TEAM、刪紀錄）。
 
@@ -59,13 +59,14 @@
 | 2026-12-06 | 其他 AI 的排程連線測試：自來也、水門、小雛、鳴人、櫻商、綱手都寫得進雲端紀錄（可以用全自動排程；櫻商已經自己在跑）；三個 GPT Plus（阿雛、瘋狂鑽石、鹿丸）的 ChatGPT 連不上雲端資料夾，老師決定**直接不顯示**：`config.js` 加 `hide: true`（和離開的人一樣處理，資料不動，名冊也不列）。綱手用自己的 dof.liu 帳號寫入，檔案擁有者不是 moredof，Drive 只讓擁有者移到垃圾桶，所以 `Code.gs` 的 `trash`／`retag` 改成刪不掉就跳過、回傳 `skipped`，看板說明是哪個帳號建的。**老師要重新部署 Apps Script**；名冊少了三人，雲端會議技能有空再重新上傳。 |
 | 2026-12-13 | 老師在看板開會請代理人登記對老師的認識（`M202612121722d9xt`，結論核准後派小櫻修訂四份《老闆是誰》草稿），並要求比照真實公司加**人資**（新人培訓、在職教育、避免重複工作），也想把辦公室改成更專業的三層樓。我做了提案，老師決定：**小櫻兼任人資**；《老闆是誰（總覽）》《工作偏好與協作規則》的新版要老師核准，《研究與實績》《教學》人資整併後直接生效；外觀只留晨光、夜班；**先做人資機制，合併後再做三層樓辦公室**（要更細緻的辦公室、家具與建築模型）。這次做人資：Drive 新增 `雲端紀錄/手冊`（手冊版本、核准、回條、修訂提議、公告、自我介紹、重複判定、名冊）；`Code.gs` 讀手冊資料夾、每 10 分鐘產生 `今日簡報.md`（公告、手冊重點、誰還沒讀、名冊與分工、工作地圖、給人資）、算可能重複的工作，新增 6 個寫入動作；看板加「人資」頁（手冊與核准、已讀表、公告、可能重複、修訂提議），老師待辦多手冊待核准與可能重複，管理登入時把 `config.js` 名冊同步到 Drive；雲端會議技能每次先「開工」（讀簡報、讀手冊留回條、自我介紹、修訂提議）、人資整併手冊（E），名冊改從今日簡報讀（刪掉 `skills/update-roster.py`）；雲端紀錄技能加「開工檢查」與計畫紀錄。手冊內容只在 Drive，不進 repo。**老師要貼新版 Code.gs、部署新版本、執行 `setup()`、登入看板一次（同步名冊）、重新上傳兩個技能**；其他 AI 的設定指示與排程提示詞要重新複製。 |
 | 2026-12-13 | 人資合併後做**三層樓辦公室**（`js/tower.js`，外觀晨光、夜班）：1F 大廳・人資（夥伴辦公室給其他 AI、人資・培訓教室、大廳的大螢幕與接待櫃台，大門外是庭院）、2F 每個兩人以上的 TEAM 一間辦公室（一個人的 TEAM 合用專案室）、3F 大會議室 12 人／小會議室 6 人與老師辦公室（桌上文件夾的份數＝老師待辦），東側玻璃電梯。家具與建築細緻化（五爪辦公椅、雙螢幕、檯燈、抽屜櫃、書架、白板、沙發、咖啡吧、柱子、窗帶、玻璃帷幕、庭院、小風機）。人物多一個「培訓」狀態（留手冊回條或寫自我介紹後 45 分鐘內坐培訓教室），會議室與培訓教室牆上有小螢幕。房間分配照提案的示意圖：老師說「樓層配置要調整」但還沒說明怎麼調，所以做成容易改（`tower.js` 的 `F1`／`F2`／`F3`）。舊的格子公寓、劇場式標 `hidden`，只能用網址打開。不用重新部署 Apps Script、不用重新上傳技能。 |
+| 2026-12-13 | 老師問兩件事。(1) 老師待辦的「可能重複」列出 10 對 12/06 的「排程連線測試」（5 個其他 AI 兩兩配對；人資版 `Code.gs` 今天才部署，所以前天沒有）：連線測試、新人報到不算工作，`app.js` 的 `NOT_WORK` 先在看板端擋掉（不用重新部署就生效），`Code.gs` 的 `NOT_WORK_`／`ownWork_()` 在可能重複與今日簡報的工作地圖也排除。(2) 兩位 Muse 新人（小蓮 MUSE_Lian、小彥 Muse_Yen）下午寫了報到紀錄卻沒出現：兩位照抄小雛的 `moredof｜Muse`，看板用帳號＋TEAM 認人，紀錄全算到小雛身上。**跟名冊無關**（名冊只決定暱稱、外觀、分工，不決定誰出現；今天 14:01 已同步過，不用重建）。`config.js` 加小蓮（`Muse_Lian`）、小彥（`Muse_Yen`），髮型和小雛不同；側欄「管理」多「只改這筆的 TEAM」（單筆 `retag`），按「管理」時原始紀錄自動展開。老師要把新的設定指示貼給兩位、把兩位的報到紀錄從小雛移出。「從看板直接新增成員」先提給老師，還沒做。**Code.gs 這次的改動要重新部署才生效**（不急，看板端已經擋掉）。 |
 
 舊版 claude.ai Artifact（`https://claude.ai/artifact/6zV4j8gVgbfCRocGtMUxtk`，私人）**已由本 repo 取代**，不要再在那邊加功能。
 
 ## 3. 架構
 
 ```
-10 個 Claude 代理人（各自排程）＋ 9 個其他 AI（老師代貼）
+10 個 Claude 代理人（各自排程）＋ 11 個其他 AI（老師代貼或自己排程）
   ├─「雲端紀錄」技能 → Drive/雲端紀錄/*.json           （工作紀錄）
   └─「雲端會議」技能 → Drive/雲端紀錄/會議室/*.json    （議程、發言、結論）
                      → Drive/雲端紀錄/指令/*.json      （指令、回報）
@@ -103,7 +104,7 @@ GitHub Pages：index.html
   - `dofliu@ncut.edu.tw`：DofLab（黃謙）、DofGM（彭帥）
   - `dof.liu@gmail.com`：DofGM（小毅）
   - 已註銷：`dof.liu`｜DofLab（阿翰）、`ncutiae.liu@gmail.com` 整個帳號（小智、阿茂），已從 `config.js` 名冊拿掉。
-  - 其他 AI（2026-12-03 加入，`config.js` 標 `ext: true`）：moredof 的自來也（GPT Pro）、阿雛（GPT Plus）、水門（Gemini）、小雛（Muse）、鳴人（Grok）；dofliu@gm 的瘋狂鑽石（GPT Plus）、櫻商（Muse，原本也叫小櫻，和 Claude 小櫻撞名所以改名）；dof.liu 的綱手（Gemini）、鹿丸（GPT Plus）。TEAM 用平台名稱，同 email 兩個 ChatGPT 分成 `GPT Pro`／`GPT Plus`。2026-12-06 三個 GPT Plus（阿雛、瘋狂鑽石、鹿丸）連不上雲端資料夾，標 `hide: true` 不顯示；其他 6 個用自己平台的排程讀寫三個資料夾（綱手用 dof.liu 帳號連，其他用 moredof）。每個代理人的主要工作寫在 `config.js` 的 `role`（側欄顯示「負責：…」）。
+  - 其他 AI（2026-12-03 加入，`config.js` 標 `ext: true`）：moredof 的自來也（GPT Pro）、阿雛（GPT Plus）、水門（Gemini）、小雛（Muse）、鳴人（Grok）；dofliu@gm 的瘋狂鑽石（GPT Plus）、櫻商（Muse，原本也叫小櫻，和 Claude 小櫻撞名所以改名）；dof.liu 的綱手（Gemini）、鹿丸（GPT Plus）；2026-12-13 moredof 的 Muse 多了小蓮（`Muse_Lian`）、小彥（`Muse_Yen`）。TEAM 用平台名稱，同 email 兩個 ChatGPT 分成 `GPT Pro`／`GPT Plus`；同一個平台帳號裡有好幾位 AI 時，每一位用「平台_名字」當 TEAM（同一組帳號＋TEAM 會被當成同一個人：小蓮、小彥第一次報到時照抄小雛的 `Muse`，紀錄全算到小雛身上），外觀也要和同帳號的人不同。2026-12-06 三個 GPT Plus（阿雛、瘋狂鑽石、鹿丸）連不上雲端資料夾，標 `hide: true` 不顯示；其他 6 個用自己平台的排程讀寫三個資料夾（綱手用 dof.liu 帳號連，其他用 moredof）。每個代理人的主要工作寫在 `config.js` 的 `role`（側欄顯示「負責：…」）。
 - TEAM：`DofLab`、`DofGM`、`NCUT_PJ`（三個 Claude Team 組織）、`Pro`（moredof 的個人帳號）
 - 看板以 **email（小寫）＋ TEAM** 為一組；TEAM 比對不分大小寫並去掉開頭的 `TEAM `、`Personal `、`個人`（`TEAM DofLab` = `DofLab`，`個人Pro` = `Pro`）。
 - 三層樓辦公室（2026-12-13）：`config.js` 的 `officeTeams` 是 2F 各 TEAM 辦公室由西往東的順序（兩人以上的 TEAM 才有自己的一間，否則坐專案室）；人資（`hr`）坐 1F 培訓教室，其他 AI（`ext`）坐 1F 夥伴辦公室。舊的格子公寓、劇場式仍依 `officeTeams` 排座位（同 TEAM 坐同一組桌）。沒列到的 TEAM（例如 Pro、DEV）排在後面。
@@ -167,7 +168,7 @@ GitHub Pages：index.html
 - **交辦動畫**（2026-12-05）：`app.js` 的 `handoffsOf(m, shown)` 找最近 `HAND_HOURS`（24）小時、沒取消、派的人是代理人的指令（`senderOf()`：`from` 是代理人物件；字串含主持人 email；含「（老師核准）」就用那場會議議程的 `host`；老師直接下的不算），經 `update` 的 `opts.handoffs` 傳給 `office.js`。`queueHandoffs()` 把沒播過的排進佇列（localStorage `cloudlog.handoffs` 記住播過的；第一次打開最多補播最近 6 件），`stepHandoffs()` 一次只播一趟，同一個派的人一趟最多送 4 人：`deliver()` 讓他手拿黃色文件夾（`makePerson()` 的 `doc`）、走到收件人旁（`nearSpot()`，換樓層就坐電梯，走路速度 1.9）、頭上冒「交辦：標題」，到了面向對方，1.3 秒後對方說「收到！」並拿著文件夾 6 秒。點人物的選單有「重播：交辦給 ○○」／「重播：○○ 送來的交辦」，`window.cloudlogOffice.handoff()` 也可以觸發。只在畫面上播，不寫入雲端；公開精簡版沒有發送者，所以不播。
 - **直接交辦**（2026-12-06）：代理人依「雲端會議」技能 D2 直接建立指令（`from` 是代理人物件、`delegated:true`）。`model()` 把 `from` 是代理人的指令標 `c.by`，並依派的人＋台北日期算第幾件（`c.dayN`）；`cmdItem()` 顯示「由 ○○ 直接交辦（從指令 C… 拆出）：原因」，超過 `HAND_DAY_MAX`（3）件標紅。交辦動畫照常播（`senderOf()` 本來就認代理人物件）。
 - **其他 AI 的排程提示詞**（2026-12-06）：`extBox()` 在管理模式多三個按鈕：`schedTest()` 連線測試（只跑一次，讀指令資料夾、在雲端紀錄寫一個測試檔）、`schedFull()` 全自動（自己讀寫資料夾，含回報、發言、交辦、雲端紀錄的 JSON 格式與備用的同事名冊 `rosterLines()`；2026-12-13 起多手冊資料夾與「0. 開工」）、`schedHalf()` 半自動（只讀，回覆輸出 `ACK_FMT`／`SAY_FMT`／`REC_FMT` 給老師代貼）。資料夾 ID 來自 `config.js` 的 `folders`，沒填就不顯示。`window.cloudlogBridge.sched(kind, agent)` 可以直接產生文字。說明在 `docs/other-ai.md`。
-- **人資**（2026-12-13）：`app.js` 的 `hbState()` 和 `Code.gs` 的 `handbookState_()` 用同一套規則算手冊狀態：老師寫的版本（`teacher`）直接生效；`boss`、`rules`（`HANDBOOK_DOCS` 的 `approval: true`）要老師 `approved`，沒核准是 `pending`；`research`、`teaching` 沒被退回就生效（`auto`）；比生效版舊的待核准版標 `superseded`。修訂提議看沒被退回、沒被取代的版本的 `merged`／`declined`（併進待核准版的標 `inPending`）。已讀用 `readOf()`（`ok` 讀過生效版、`old` 讀過舊版、`no` 沒讀），人物有 `a.reads`／`a.unread`／`a.intro`。`m.hr.on` = 不是公開版、而且 feed 有 `handbook_docs`（舊版 Apps Script 沒有，人資頁提示更新）。人資頁 `renderHrDrawer()`（統計列「人資」，`openHr()`）：列表（`hrListView()`：說明、打開今日簡報、公告 `annSection()`、手冊列、已讀表 `readSection()`、可能重複 `dupSection()`、修訂提議 `propSection()`）與手冊頁（`hbDocView()`：版本切換、核准／不核准／退回（要寫原因）、以這版為底寫新版 `hbEditor()`、Markdown 顯示 `mdView()`（只用 DOM 建元素，不用 innerHTML）、讀過名單）。舊版手冊的內文 Apps Script 不送（`trimmed`），頁面改給 Drive 連結。老師待辦多 `todo.handbook`（待核准的手冊新版）與 `todo.dups`，大螢幕的老師待辦頁也列。可能重複由 `Code.gs` 的 `dupsOf_()` 算好放在 `feed.dups`，看板判定後先在本機壓掉那一對（`dupDone`）。名冊同步 `syncRoster()`：管理登入、不是公開版時，`ROSTER_HASH`（名冊＋`hr`＋`dismissDays` 的 FNV 雜湊）和 feed 的 `roster_hash` 不同就寫一份（10 分鐘內最多一次），今日簡報的名冊用它。人物側欄 `hrBox()` 顯示讀了哪些手冊；其他 AI 有「複製手冊給 ○○」（`hbPrompt()`），代貼可以解析【手冊回條】（`createReceipt`），排程提示詞的 `startStep()` 是「0. 開工」。人資是誰寫在 `config.js` 的 `hr`。
+- **人資**（2026-12-13）：`app.js` 的 `hbState()` 和 `Code.gs` 的 `handbookState_()` 用同一套規則算手冊狀態：老師寫的版本（`teacher`）直接生效；`boss`、`rules`（`HANDBOOK_DOCS` 的 `approval: true`）要老師 `approved`，沒核准是 `pending`；`research`、`teaching` 沒被退回就生效（`auto`）；比生效版舊的待核准版標 `superseded`。修訂提議看沒被退回、沒被取代的版本的 `merged`／`declined`（併進待核准版的標 `inPending`）。已讀用 `readOf()`（`ok` 讀過生效版、`old` 讀過舊版、`no` 沒讀），人物有 `a.reads`／`a.unread`／`a.intro`。`m.hr.on` = 不是公開版、而且 feed 有 `handbook_docs`（舊版 Apps Script 沒有，人資頁提示更新）。人資頁 `renderHrDrawer()`（統計列「人資」，`openHr()`）：列表（`hrListView()`：說明、打開今日簡報、公告 `annSection()`、手冊列、已讀表 `readSection()`、可能重複 `dupSection()`、修訂提議 `propSection()`）與手冊頁（`hbDocView()`：版本切換、核准／不核准／退回（要寫原因）、以這版為底寫新版 `hbEditor()`、Markdown 顯示 `mdView()`（只用 DOM 建元素，不用 innerHTML）、讀過名單）。舊版手冊的內文 Apps Script 不送（`trimmed`），頁面改給 Drive 連結。老師待辦多 `todo.handbook`（待核准的手冊新版）與 `todo.dups`，大螢幕的老師待辦頁也列。可能重複由 `Code.gs` 的 `dupsOf_()` 算好放在 `feed.dups`（只看 `ownWork_()`：會議、指令帶來的工作與連線測試、新人報到（`NOT_WORK_`）都不算；看板端的 `NOT_WORK` 再擋一次，舊版 Apps Script 算出來的也不列），看板判定後先在本機壓掉那一對（`dupDone`）。名冊同步 `syncRoster()`：管理登入、不是公開版時，`ROSTER_HASH`（名冊＋`hr`＋`dismissDays` 的 FNV 雜湊）和 feed 的 `roster_hash` 不同就寫一份（10 分鐘內最多一次），今日簡報的名冊用它。人物側欄 `hrBox()` 顯示讀了哪些手冊；其他 AI 有「複製手冊給 ○○」（`hbPrompt()`），代貼可以解析【手冊回條】（`createReceipt`），排程提示詞的 `startStep()` 是「0. 開工」。人資是誰寫在 `config.js` 的 `hr`。
 - **牆上的小螢幕與老師的文件夾**（2026-12-13，三層樓）：場景的 `boards`（512×288 canvas，`floor.boards`）：培訓教室的螢幕 `drawTrainBoard()` 顯示每份手冊的版本、待核准的新版、讀過的人數、公告、正在培訓的人（資料是 `app.js` 的 `hrBoard(m)`，經 `opts.hr` 傳進來；公開精簡版沒有手冊，只顯示提示）；會議室的螢幕 `drawMeetBoard()` 顯示這間正在開的會（標題、主持、最新一則發言），沒有會議就顯示「空閒」與時間。點了 → `boardMenu()`（打開人資頁、打開這場會議或會議列表、看整間）。老師辦公室桌上的文件夾（`todoStack()`／`todoDesk()`）一份＝一件老師待辦（最多疊 12 份），上面的牌子寫「老師待辦 N」，點了 → `todoMenu()`「打開老師待辦」。
 - **大螢幕**（`floor.big`，1024×576 canvas；三層樓掛在 1F 大廳北牆）：`bigPages()` 依序是看板頁（`drawKanban()`：每位代理人的狀態＋今日回傳工作排名）、進行中的會議（`drawLive()`：最多 2 場，最近三則發言）、結束會議的簡報（`slideDeck()`／`drawSlide()`）。每頁 `SLIDE_S`（8 秒），右下角圓點是第幾頁（`pageDots()`）。點大螢幕 → `screenMenu()`：`slideFreeze` 停住頁面，選單（`bigItems()`）可翻頁、打開會議紀錄或會議列表、打開規劃頁；簡報待裁示且已管理登入時可「核准執行」，經 `cloudlogBridge.approve()` 呼叫 `sendRuling()`。
 - **名牌**：只顯示狀態點＋暱稱（老師要求精簡），詳細資訊在側欄。2.5D 之後名牌固定像素大小，坐得近的人名牌會自動往上錯開（`declutter()`）。
@@ -178,7 +179,7 @@ GitHub Pages：index.html
 - **看板頁排名**（`drawKanban()`）：左邊是狀態，右邊是今天的工作紀錄數排名。`app.js` 的 `todayCounts()` 用 `isMeetWork()`（主題含會議發言、會議結論、雲端會議、檢查會議室、完成／處理指令，或 `refs` 帶會議或指令編號）把雲端會議排程的紀錄分開，存在 `group.todayWork`／`todayMeet`。
 - **會議簡報**（`slideDeck()`／`drawSlide()`）：大螢幕輪播已結束會議的簡報（待裁示優先，其次 48 小時內，最多 3 場），排在看板頁與進行中的會議之後。
 - **規劃頁**：`js/plan.js` 的 `AGENT_OFFICE_PLAN`，內容是會議結論的人工整理（投票、必要／優先／可延後／另議）。老師裁示後改各項 `approved`（true／false／null）與 `status`。`approved` 也可設 `'later'`（顯示「暫緩」）。2026-12-01 辦公室重新設計後，規劃頁裡的 A、B+、D 等升級只是歷史紀錄，3D 裡已不存在。
-- **管理模式**：密碼存在瀏覽器 localStorage `agentoffice.adminKey`；未登入時所有寫入 UI 都不顯示。寫入流程是 `api(action, payload)` 以 `text/plain` POST（避免 CORS 預檢），由 Apps Script 產生 ID、時間與檔名。
+- **管理模式**：密碼存在瀏覽器 localStorage `agentoffice.adminKey`；未登入時所有寫入 UI 都不顯示。寫入流程是 `api(action, payload)` 以 `text/plain` POST（避免 CORS 預檢），由 Apps Script 產生 ID、時間與檔名。人物側欄的「管理」（`manage`）：上面是整組改 TEAM（`fixTeam`）與整組移到垃圾桶，原始紀錄（管理時自動展開）每筆有「移到垃圾桶」與「只改這筆的 TEAM」（2026-12-13，用上面填的 TEAM，改完欄位留著；給新人用了別人的帳號＋TEAM 這種只有幾筆寫錯的情況）。
 
 ## 6. Apps Script（`apps-script/Code.gs`）
 

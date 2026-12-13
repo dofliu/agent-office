@@ -66,6 +66,10 @@ window.AGENT_OFFICE_CONFIG = {
     { account: 'moredof@gmail.com',      team: 'GPT Plus', nick: '阿雛',     ext: true, keep: true, hide: true, role: '離岸天候窗論文', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#10a37f' } },
     { account: 'moredof@gmail.com',      team: 'Gemini',   nick: '水門',     ext: true, keep: true, role: '風機火災模擬系統、FVP 真實影片', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#4f6bed' } },
     { account: 'moredof@gmail.com',      team: 'Muse',     nick: '小雛',     ext: true, keep: true, role: 'Kaggle 競賽、個人事務追蹤', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#8b5cf6' } },
+    // 2026-12-13 Muse 多了兩位新人。看板用「帳號＋TEAM」認人，同一個 Muse 帳號的每一位要用自己的 TEAM，不然會被算成小雛；
+    // 兩位和小雛是不同的人，所以髮型不同（制服仍是 Muse 的紫色系）。
+    { account: 'moredof@gmail.com',      team: 'Muse_Lian', nick: '小蓮',    ext: true, keep: true, role: '可營利的手機 APP 製作（設計、開發、測試到上架規劃）', look: { hair: '#2e2420', style: 'twintail', skin: '#f2d6c2', shirt: '#a78bfa' } },
+    { account: 'moredof@gmail.com',      team: 'Muse_Yen',  nick: '小彥',    ext: true, keep: true, role: 'Fiverr 平台接案：工業 AI、RAG、MCP 服務上架與客戶訊息分流', look: { hair: '#2e2420', style: 'short', skin: '#f2d6c2', shirt: '#6d28d9', glasses: true } },
     { account: 'moredof@gmail.com',      team: 'Grok',     nick: '鳴人',     ext: true, keep: true, role: '風力機葉片損傷檢測（Colab 演算法開發驗證）', look: { hair: '#2e2420', style: 'bun',      skin: '#f2d6c2', shirt: '#2b2d31' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'GPT Plus', nick: '瘋狂鑽石',   ext: true, keep: true, hide: true, role: '', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#10a37f' } },
     { account: 'dofliu@gm.ncut.edu.tw',  team: 'Muse',     nick: '櫻商',     ext: true, keep: true, role: '數位商品管理、Gumroad 上架與檢視修正', look: { hair: '#1e2230', style: 'short',    skin: '#dcb48c', shirt: '#8b5cf6' } },

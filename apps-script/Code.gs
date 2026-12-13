@@ -272,12 +272,15 @@ const simTopic_ = (x, y) => { const a = normTopic_(x), b = normTopic_(y); return
 const MEET_WORK_ = /會議發言|會議結論|雲端會議|檢查會議室|檢查指令|主持會議|^(完成|處理|回報|執行)指令/;
 const meetWork_ = o => { const r = o.refs && typeof o.refs === 'object' ? o.refs : {};
   return MEET_WORK_.test(String(o.topic || '')) || /^(排程)?(檢查|參加)會議室/.test(String(o.content || '')) || !!(r.meeting_id || r.command_id); };
+// 連線測試、新人報到也不是工作（2026-12-13：12/06 五個其他 AI 都寫「排程連線測試」，被兩兩列成 10 對可能重複；和 app.js 的 NOT_WORK 一致）
+const NOT_WORK_ = /連線測試|測試連線|新人報到/;
+const ownWork_ = o => !meetWork_(o) && !NOT_WORK_.test(String(o.topic || o['主題'] || ''));
 function dupsOf_(feed, hb, now) {
   const since = now - DUP_DAYS * 86400000, by = {};
   for (const f of feed.records || []) {
     const o = f.data; if (!o || typeof o !== 'object') continue;
     const acc = String(o.account || o.email || o['帳號'] || '').trim().toLowerCase(), team = o.team || o.TEAM || o.Team || o['所屬'] || '', tk = teamKey_(team);
-    if (!acc || tk === '—' || meetWork_(o)) continue;
+    if (!acc || tk === '—' || !ownWork_(o)) continue;
     const t = ts14_(o.last_time || o.time) || Date.parse(f.modified) || 0; if (t < since) continue;
     const topic = String(o.topic || o['主題'] || '').trim(), norm = normTopic_(topic); if (norm.length < 4) continue;
     const k = acc + '|' + tk, list = by[k] = by[k] || [], pid = String((o.refs && o.refs.project_id) || o.project_id || '');
@@ -390,9 +393,9 @@ function briefText_(feed, now) {
   for (const c of open.slice(0, 20)) { const fr = c.cmd.from;
     L.push('- ' + c.cmd.command_id + '「' + (c.cmd.title || '') + '」→ ' + nameOf(c.cmd.to) + '（' + (ACK_ZH_[c.status] || c.status) + '，' + day(c.t) + ' 派出' + (fr && typeof fr === 'object' && !isTeacher_(fr) ? '，由 ' + nameOf(fr) + ' 交辦' : '') + '）'); }
   if (open.length > 20) L.push('（另有 ' + (open.length - 20) + ' 條較舊的）');
-  L.push('### 最近 ' + DUP_DAYS + ' 天各人自己開的工作（不含指令、會議）');
+  L.push('### 最近 ' + DUP_DAYS + ' 天各人自己開的工作（不含指令、會議、連線測試）');
   const since = now - DUP_DAYS * 86400000, mine = {};
-  for (const f of feed.records || []) { const o = f.data; if (!o || meetWork_(o)) continue;
+  for (const f of feed.records || []) { const o = f.data; if (!o || !ownWork_(o)) continue;
     const t = ts14_(o.last_time || o.time) || Date.parse(f.modified) || 0, k = pkey_({ account: o.account || o.email, team: o.team || o.TEAM || o.Team || o['所屬'] });
     if (t < since || !people[k] || !String(o.topic || '').trim()) continue;
     const list = mine[k] = mine[k] || [], n = normTopic_(o.topic), hit = list.filter(x => x.n === n)[0];

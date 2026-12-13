@@ -131,6 +131,8 @@
   const MEET_WORK = /會議發言|會議結論|雲端會議|檢查會議室|檢查指令|主持會議|^(完成|處理|回報|執行)指令/;
   const isMeetWork = r => MEET_WORK.test(r.topic || '') || /^(排程)?(檢查|參加)會議室/.test(r.content || '') || !!(r.refs && (r.refs.meeting_id || r.refs.command_id));
   const todayCounts = list => { let work = 0, meet = 0; for (const r of list) isMeetWork(r) ? meet++ : work++; return { todayWork: work, todayMeet: meet }; };
+  // 連線測試、新人報到不是工作，不列進可能重複（Code.gs 的 NOT_WORK_ 也排除；這裡先擋，舊版 Apps Script 算出來的也不會列）
+  const NOT_WORK = /連線測試|測試連線|新人報到/;
   const nickTeamOf = c => c.nick + (NICK_N.get(c.nick) > 1 ? '·' + teamShort(c.team) : '');
 
   // ---------- formatting ----------
@@ -343,7 +345,7 @@
       overdue: mlist.filter(x => x.overdue), noTeam, toGone };
     // 人資：手冊新版等核准、可能重複的工作也是老師待辦；每個人讀了哪些必讀手冊、自我介紹
     const hr = hbState(Date.now()), hrOn = !state.public && !!state.hdocs;
-    hr.on = hrOn; hr.dups = hrOn ? (state.dups || []).filter(d => d && d.a && d.b && !dupDone.has(dupSig(d))) : [];
+    hr.on = hrOn; hr.dups = hrOn ? (state.dups || []).filter(d => d && d.a && d.b && !dupDone.has(dupSig(d)) && !NOT_WORK.test(d.a.topic || '') && !NOT_WORK.test(d.b.topic || '')) : [];
     for (const a of accounts) { a.reads = hr.docs.filter(d => d.required).map(d => ({ d, st: readOf(hr, a.key, d) })); a.unread = a.reads.filter(r => r.st === 'old' || r.st === 'no').length; a.intro = hr.intros[a.key] || null; }
     // 三層樓辦公室：人資坐培訓教室的人資座位；剛讀完手冊（回條）或寫自我介紹的人，45 分鐘內到培訓教室（office.js 的「培訓」狀態）
     const hrAcc = CFG.hr && CFG.hr.account ? String(CFG.hr.account).trim().toLowerCase() : '', hrKey = hrAcc ? (state.public ? HASH_OF.get(hrAcc) || hrAcc : hrAcc) + '|' + teamKey(CFG.hr.team) : '';
@@ -581,7 +583,13 @@
         r.content ? el('p', { class: 'r-content' }, r.content) : r.progress ? el('p', { class: 'r-content' }, r.progress) : el('p', { class: 'r-content none' }, '這筆紀錄沒有填寫內容'),
         el('div', { class: 'r-actions' },
           isAdmin && r.viewUrl ? el('a', { class: 'r-link', href: r.viewUrl, target: '_blank', rel: 'noopener' }, '開啟原始 JSON ↗') : null,
-          manage && isAdmin ? armed('rec:' + r.fileId, '移到垃圾桶', '再按一次確認', () => trashFiles([r.fileId], a.key)) : null)
+          manage && isAdmin ? armed('rec:' + r.fileId, '移到垃圾桶', '再按一次確認', () => trashFiles([r.fileId], a.key)) : null,
+          // 只改這一筆：例如新人用了別人的帳號＋TEAM 寫紀錄（2026-12-13 兩位 Muse 新人寫成小雛的），把那幾筆移到新人自己的 TEAM
+          manage && isAdmin ? armed('rt:' + r.fileId, '只改這筆的 TEAM', '再按一次確認', () => {
+            const t = (fixTeam || '').trim();
+            if (!t) { opMsg = { bad: true, text: '請先在上面「改到 TEAM」填好正確的 TEAM，再按這筆的「只改這筆的 TEAM」。' }; render(); return; }
+            retagFiles([r.fileId], t, a.key, true);
+          }) : null)
       );
     });
     let panel = null;
@@ -591,7 +599,8 @@
       const inp = el('input', { id: 'fixTeam', type: 'text', list: 'teamList', placeholder: '例如 ' + (others[0] || 'NCUT_PJ'), value: fixTeam, autocomplete: 'off' });
       inp.addEventListener('input', () => { fixTeam = inp.value; });
       panel = el('div', { class: 'manage' },
-        el('p', {}, `這組共有 ${ids.length} 筆紀錄。改 TEAM 會用正確的 TEAM 重新存一份，再把原檔移到 Google Drive 垃圾桶；移到垃圾桶的檔案 30 天內可在 Drive 還原。`),
+        el('p', {}, `這組共有 ${ids.length} 筆紀錄。改 TEAM 會用正確的 TEAM 重新存一份，再把原檔移到 Google Drive 垃圾桶；移到垃圾桶的檔案 30 天內可在 Drive 還原。`
+          + '只有幾筆寫錯（例如新人用了別人的帳號＋TEAM）時，填好 TEAM 後到下面「原始紀錄」在那幾筆按「只改這筆的 TEAM」。'),
         el('datalist', { id: 'teamList' }, ...others.map(l => el('option', { value: l }))),
         el('div', { class: 'm-row' },
           el('label', { for: 'fixTeam' }, '改到 TEAM'), inp,
@@ -632,7 +641,8 @@
           a.meetings.length ? el('div', { class: 'sect' }, el('h2', {}, '受邀的會議'),
             el('div', { class: 'chiplist' }, ...a.meetings.slice(0, 6).map(x => el('button', { class: 'mchip' + (x.open ? ' open' : ''), type: 'button', onclick: () => openMeetings(x.id) },
               (x.open ? '● ' : '') + x.title)))) : null,
-          a.list.length ? el('details', { class: 'sect' }, el('summary', {}, `原始紀錄（最近 ${Math.min(10, a.list.length)} 筆）`),
+          // 按了「管理」就打開原始紀錄：單筆的「移到垃圾桶」「只改這筆的 TEAM」在這裡面，按第一下之後重畫也不會收起來
+          a.list.length ? el('details', { class: 'sect', open: manage && isAdmin ? '' : null }, el('summary', {}, `原始紀錄（最近 ${Math.min(10, a.list.length)} 筆）`),
           el('ol', { class: 'tl' }, ...items)) : null))
     );
     host.querySelector('.d-body').scrollTop = scroll;
@@ -981,7 +991,7 @@
     } catch (e) { opMsg = { bad: true, text: apiMsg(e) }; }
     opBusy = ''; lsSet(LS_CACHE, JSON.stringify(state)); render();
   }
-  async function retagFiles(ids, newTeam, groupKey) {
+  async function retagFiles(ids, newTeam, groupKey, keepTeam) {
     if (!isAdmin || opBusy) return;
     opMsg = null; opBusy = `改正中…（${ids.length} 筆）`; render();
     try {
@@ -990,7 +1000,7 @@
       for (const f of r.created || []) state.files[f.id] = { id: f.id, title: f.title, modifiedTime: f.modified, viewUrl: 'https://drive.google.com/file/d/' + f.id + '/view', rec: normalizeRec(f.data, { title: f.title, modifiedTime: f.modified }) };
       const n = (r.created || []).length, sk = r.skipped || [];
       opMsg = { bad: !n && sk.length > 0, text: [n || !sk.length ? `已把 ${n} 筆改到 TEAM「${newTeam}」，原檔已移到垃圾桶。` : '', skippedNote(sk)].filter(Boolean).join('\n') };
-      fixTeam = '';
+      if (!keepTeam) fixTeam = '';   // 單筆改的時候留著，下一筆同一個 TEAM 不用再打
     } catch (e) { opMsg = { bad: true, text: apiMsg(e) }; }
     opBusy = ''; lsSet(LS_CACHE, JSON.stringify(state)); render();
   }

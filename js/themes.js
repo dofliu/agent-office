@@ -1,13 +1,15 @@
-// 辦公室外觀（2026-12-13 第四版）：三層樓辦公室（js/tower.js）有「晨光」「夜班」兩種外觀，房間配置、家具、人物與協作都一樣。
-// 預設用哪一個由 config.js 的 theme 決定；使用者在辦公室下方按「外觀」可以切換（記在瀏覽器），網址加 ?theme=towerNight 也可以。
-// 2026-12-05 的格子公寓（cells）、劇場式（theater）標 hidden：「外觀」按鈕不會切到，只能用網址 ?theme=cells 打開。
+// 辦公室外觀（2026-12-13 第五版）：老師從六個開放式提案選了 3「離岸風場」（js/wind.js）和 5「桌上模型」（js/table.js），兩個都做、可以切換，
+// 各有白天、夜晚。預設用哪一個由 config.js 的 theme 決定（目前 wind）；辦公室下方按「場景」「時間」切換（記在瀏覽器），網址加 ?theme=windNight 也可以。
+// 三層樓（tower、towerNight）、格子公寓（cells）、劇場式（theater）標 hidden：按鈕不會切到，只能用網址 ?theme=tower 打開。
 // 每個外觀只寫和 AGENT_OFFICE_THEME_BASE 不同的欄位。顏色一律寫 '#rrggbb'。
 //   scene    scenes.js 裡的場景名稱
+//   family   同一個場景的白天、夜晚寫一樣的名字（「場景」按鈕依這個切換，「時間」按鈕在同一個 family 裡切換）
+//   label    這個外觀的名字（白天、夜晚…；資訊列與「時間」按鈕顯示）
 //   sky      背景的漸層（由上到下）；沒寫就用 bg 單色
-//   night    夜班：場景開室內燈、窗外換成夜景、地上有燈光
+//   night    夜晚：場景開燈、天色變暗
 //   view     預設鏡頭方位角 az（0 = 從南邊看，正值往東轉）、俯角 el（弧度）、全景要放進畫面的高度範圍 hs（公尺，場景有給就用場景的）；
 //            elP 直式畫面（手機）的俯角（沒寫就至少 0.9）、elMin 使用者最低能壓到的俯角（預設 0.3）
-//   palette  場景本身的配色（地板、牆、家具、植物…），欄位依場景而不同（三層樓的欄位與預設值在 tower.js 的 DEF）
+//   palette  場景本身的配色，欄位依場景而不同（預設值在 tower.js 的 DEF、table.js 的 TDEF、wind.js 的 WDEF）
 //   ui       螢幕畫面（大螢幕、座位螢幕、牆上的小螢幕）的配色
 window.AGENT_OFFICE_THEME_BASE = {
   bg: '#e6efe6',
@@ -39,17 +41,47 @@ const WARM_WOOD = {
 };
 // 三層樓的鏡頭：從南南西斜上方看（樓層間距配合這個俯角，北牆的窗與螢幕不會被上一層的樓板擋住）
 const TOWER_VIEW = { az: -.26, el: .47, elP: .55, elMin: .2 };
+// 桌上模型的鏡頭：從南邊斜上方看整盤（手機直式看得更正上方一點）
+const TABLE_VIEW = { az: 0, el: .88, elP: .98, elMin: .35 };
+// 離岸風場的鏡頭：從南邊斜上方看整座風場（風機葉片朝東西，從這個方向看是側面，不擋人）
+const WIND_VIEW = { az: 0, el: .9, elP: .98, elMin: .35 };
 window.AGENT_OFFICE_THEMES = {
-  // ---- 三層樓・晨光：早上的陽光從東南邊照進來，天空淡藍到米色 ----
+  // ---- 離岸風場：研究室是海上的一座風場；白天藍天大海，夜晚平台、變電站與運維母船點燈，風機頂上的紅燈閃 ----
+  wind: {
+    label: '白天', scene: 'wind', family: 'wind',
+    bg: '#8fc3e4', sky: ['#8fc3e4', '#d3eaf6', '#edf6fa'], view: WIND_VIEW,
+    light: { sky: '#ffffff', floor: '#3c7fa6', ambient: 1.0, sun: '#fff6e8', sunPower: 1.7, sunPos: [-14, 26, 12] }
+  },
+  windNight: {
+    label: '夜晚', scene: 'wind', family: 'wind', night: true,
+    bg: '#0b1630', sky: ['#070f24', '#10213f', '#1b3358'], view: WIND_VIEW,
+    light: { sky: '#9fb2dc', floor: '#132a40', ambient: .55, sun: '#c3d0f5', sunPower: .42, sunPos: [-10, 22, 8] },
+    palette: { sea: '#14395a', foam: '#cfe3f2', deck: '#9aa4ae', topDeck: '#96a3b0', lampOn: '#ffd88a', glow: '#ffcf7a' },
+    ui: { saver1: '#1f3550', saver2: '#3f6a8a', saverInk2: '#dbe8f5', saverInk3: '#b8cbe0' }
+  },
+  // ---- 桌上模型：研究室是老師桌上的一盤六角格桌遊；白天窗光、夜晚只有檯燈 ----
+  table: {
+    label: '白天', scene: 'table', family: 'table',
+    bg: '#5a3d2a', view: TABLE_VIEW,
+    light: { sky: '#fff6ea', floor: '#7a5a40', ambient: 1.0, sun: '#fff0d8', sunPower: 1.7, sunPos: [-10, 22, 12] }
+  },
+  tableNight: {
+    label: '夜晚', scene: 'table', family: 'table', night: true,
+    bg: '#1d1510', view: TABLE_VIEW,
+    light: { sky: '#8d97b8', floor: '#2e2119', ambient: .5, sun: '#b9c6ee', sunPower: .32, sunPos: [10, 20, -6] },
+    palette: { top: '#6e4a31', lampOn: '#ffd88a' },
+    ui: { saver1: '#3a2a1d', saver2: '#7a5a3a', saverInk2: '#f1e3d0', saverInk3: '#d8c2a6' }
+  },
+  // ---- 以下是舊場景，只能用網址 ?theme= 打開。三層樓・晨光：早上的陽光從東南邊照進來，天空淡藍到米色 ----
   tower: {
-    label: '晨光', scene: 'tower',
+    label: '晨光', scene: 'tower', family: 'tower', hidden: true,
     bg: '#d5e6ef', sky: ['#9cc8e6', '#d9e8ee', '#fbe9d2'], view: TOWER_VIEW,
     light: { sky: '#ffffff', floor: '#b8a88a', ambient: 1.05, sun: '#fff0d4', sunPower: 1.75, sunPos: [14, 13, 11] },
     palette: { sky: ['#a9cfe8', '#f7e7d3'], lampOn: '#ffe1a0' }
   },
   // ---- 三層樓・夜班：天黑了，室內開燈，窗外是夜景與城市的燈 ----
   towerNight: {
-    label: '夜班', scene: 'tower', night: true,
+    label: '夜班', scene: 'tower', family: 'tower', night: true, hidden: true,
     bg: '#141c33', sky: ['#0b1430', '#1b2647', '#2a3558'], view: TOWER_VIEW,
     light: { sky: '#aab8e0', floor: '#2b3048', ambient: .62, sun: '#c3cff5', sunPower: .5, sunPos: [-9, 16, 10] },
     palette: { sky: ['#0b1430', '#2a3558'], ground: '#5d8a63', ground2: '#527a58', lampOn: '#ffd88a', glow: '#ffcf7a', led: '#fff0d2' },

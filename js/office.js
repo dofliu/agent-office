@@ -1,7 +1,9 @@
-// Office view, drawn by js/scenes.js. Since 2026-12-13 the default is the three-floor office (js/tower.js, looks 晨光／夜班):
-// 1F lobby + HR training room + partners' office, 2F one office per TEAM, 3F meeting rooms + the teacher's office, joined by a glass elevator.
-// The 2026-12-05 layouts (劇場式 theater; 格子公寓 cells) are still there but only reachable with ?theme=.
-// Agents are Q-style people who act out their latest record; work one agent hands to another is carried over (by elevator).
+// Office view, drawn by js/scenes.js. Since 2026-12-13 (v5) there are two open scenes, each with day and night:
+// 離岸風場 (js/wind.js: turbine platforms by TEAM, substation meeting deck, SOV mother ship; people cross by crew boat) and
+// 桌上模型 (js/table.js: a hex-tile board model on a desk). The three-floor office (js/tower.js) and the 2026-12-05 layouts
+// (劇場式 theater; 格子公寓 cells) are still there but only reachable with ?theme=.
+// Agents are Q-style people who act out their latest record; work one agent hands to another is carried over
+// (on foot, by elevator or boat, or by the scene's courier drone).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SCENES } from './scenes.js';
@@ -25,7 +27,15 @@ const STATES = {
   idle:    { label: '閒置',   tok: '--s-idle' }
 };
 const ORDER = ['work', 'meet', 'call', 'present', 'record', 'train', 'patrol', 'rest', 'idle'];
-let showNames = true, slowHint = false;
+// 名牌（2026-12-13 老師要小一點、可以只用一個字）：abbr 一字圓章（拉近看自動換成全名）、full 全名、off 隱藏；存在 cloudlog.names（舊的 '1' = 顯示 → 一字）
+const NAME_MODES = ['abbr', 'full', 'off'], NAME_TEXT = { abbr: '名牌：一字', full: '名牌：全名', off: '名牌：隱藏' };
+let nameMode = 'abbr', showNames = true, slowHint = false, nameFull = false;
+// 一字縮寫：config.js 的 agents[].abbr；沒寫就去掉開頭的「小」「阿」取第一個字，和前面的人重複就換下一個字
+const ABBR = (() => { const out = new Map(), used = new Set(), list = (CFG.agents || []).filter(a => a.nick && !a.hide);
+  for (const a of list) if (a.abbr) { out.set(a.nick, String(a.abbr)); used.add(String(a.abbr)); }
+  for (const a of list) if (!out.has(a.nick)) { const full = [...a.nick], core = [...a.nick.replace(/^[小阿](?=.)/, '')];
+    const c = core.find(ch => !used.has(ch)) || full.find(ch => !used.has(ch)) || core[0]; out.set(a.nick, c); used.add(c); }
+  return out; })();
 // ---------- 風格：js/themes.js 定義外觀（場景、配色、燈光、預設視角），這裡只負責套用；協作功能不受影響 ----------
 const mergeTheme = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? mergeTheme(a[k], b[k]) : b[k]; return o; };
 const THEMES = { ...(window.AGENT_OFFICE_THEMES || {}) };
@@ -34,11 +44,13 @@ const THEME_BASE = window.AGENT_OFFICE_THEME_BASE || {};
 const THEME_NAMES = Object.keys(THEMES).filter(k => SCENES[THEMES[k].scene]);
 const THEME_LIST = THEME_NAMES.filter(k => !THEMES[k].hidden);   // 「外觀」按鈕輪流切換的（hidden 的舊配置只能用網址 ?theme= 打開）
 let themeName = THEME_LIST[0] || THEME_NAMES[0];
-// 2026-12-13 換成三層樓：記住的外觀改存在 cloudlog.look（舊的 cloudlog.theme 是格子公寓、劇場式，不再採用）
-try { const q = /[?&]theme=([\w-]+)/.exec(location.search); themeName = (q && q[1]) || localStorage.getItem('cloudlog.look') || CFG.theme || themeName; } catch { themeName = CFG.theme || themeName; }
+// 記住的外觀存在 cloudlog.look（舊的 cloudlog.theme 是格子公寓、劇場式，不再採用）；hidden 的外觀（三層樓等）不記也不採用，
+// 所以以前選過三層樓的瀏覽器會改看 config.js 的預設，網址 ?theme=tower 仍然打得開
+try { const q = /[?&]theme=([\w-]+)/.exec(location.search), s = localStorage.getItem('cloudlog.look'); themeName = (q && q[1]) || (THEME_LIST.includes(s) ? s : '') || CFG.theme || themeName; } catch { themeName = CFG.theme || themeName; }
 if (!THEME_NAMES.includes(themeName)) themeName = THEME_NAMES.includes(CFG.theme) ? CFG.theme : THEME_LIST[0] || THEME_NAMES[0];   // 舊的風格名稱（default、night…）已取消
 let T = mergeTheme(THEME_BASE, THEMES[themeName] || {}), U = T.ui;   // T = 目前的風格，U = 螢幕畫面的配色
-try { showNames = localStorage.getItem('cloudlog.names') !== '0'; } catch {}
+try { const v = localStorage.getItem('cloudlog.names'); nameMode = v === '0' ? 'off' : NAME_MODES.includes(v) ? v : 'abbr'; } catch {}
+showNames = nameMode !== 'off';
 const teamKey = t => String(t || '').replace(/^(?:(?:team|personal)\s+|個人\s*)/i, '').trim().toLowerCase() || '—';   // 和 app.js 的 teamKey 一樣
 
 // How recent the agent's newest work is (a record, a report on a command or a meeting message; see app.js `act`):
@@ -109,7 +121,7 @@ function applyTheme() {
 }
 function setTheme(name) {
   if (!THEME_NAMES.includes(name)) name = THEME_NAMES[0];
-  themeName = name; T = mergeTheme(THEME_BASE, THEMES[name]); try { localStorage.setItem('cloudlog.look', name); } catch {}
+  themeName = name; T = mergeTheme(THEME_BASE, THEMES[name]); try { if (!THEMES[name].hidden) localStorage.setItem('cloudlog.look', name); } catch {}
   applyTheme(); layoutSig = ''; viewAz = null; relabelAll(); renderLegend();   // 場景重建一次，螢幕、名牌都換成新風格
 }
 applyTheme();
@@ -150,7 +162,7 @@ function frameBox(area, az, el, pad = 1, hs = [0, 1.6], inset = [0, 0], py = .3)
   if (py != null) t.addScaledVector(dir, -(t.y - py) / dir.y);   // 沿視線移回地面附近（正交鏡頭的畫面不變）
   const h = Math.max(1, box.clientHeight), free = Math.max(.35, 1 - (inset[0] + inset[1]) / h);
   const zoom = Math.min(VIEW_H * aspect / ((a[1] - a[0]) * pad), VIEW_H * free / ((a[3] - a[2]) * pad));
-  t.addScaledVector(up, (inset[1] - inset[0]) / 2 / h * VIEW_H / zoom);   // 空出上面的資訊列與下面的圖例
+  t.addScaledVector(up, -(inset[1] - inset[0]) / 2 / h * VIEW_H / zoom);   // 空出上面的資訊列與下面的圖例（下面蓋得多，畫面就往上移）
   return { t, zoom, az, el };
 }
 const overlays = () => { const b = box.getBoundingClientRect(), i = info.getBoundingClientRect(), l = legend.getBoundingClientRect();
@@ -503,7 +515,7 @@ function buildFloor(groups) {
   const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 576;
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   const S = env.screen, mesh = new THREE.Mesh(new THREE.PlaneGeometry(S.w, S.h), new THREE.MeshBasicMaterial({ map: tex }));
-  mesh.position.set(S.x, S.y, S.z); mesh.rotation.y = S.rot || 0; mesh.userData.screen = 'big'; env.group.add(mesh);
+  mesh.position.set(S.x, S.y, S.z); mesh.rotation.set(S.tilt || 0, S.rot || 0, 0, 'YXZ'); mesh.userData.screen = 'big'; env.group.add(mesh);   // tilt：往後仰（桌上模型的平板）
   floor.big = { mesh, cv, ctx: cv.getContext('2d'), tex, sig: '', w: S.w, h: S.h, page: null, pageNo: [1, 1] };
   // sun shadow covers the whole scene
   const hs = env.hs || T.view.hs || [0, 2], cy = env.tall ? (hs[0] + hs[1]) / 2 : 0, half = Math.max(x1 - x0, z1 - z0, hs[1] - hs[0]) / 2 + 4, sp = T.light.sunPos || [-10, 18, 8];
@@ -520,21 +532,37 @@ function tagSprite(text, ax = .5) {   // 深色的樓層牌；ax = 錨點在牌�
 // 老師桌上的文件夾：一份＝一件老師待辦（最多疊 12 份），上面一個固定大小的牌子「老師待辦 N」；點了打開老師待辦
 function todoStack(p) {
   const g = new THREE.Group(); g.position.set(p.x, p.y, p.z); g.userData.todo = 1; floor.env.group.add(g);
-  const cols = ['#e0a43a', '#d9694f', '#2a9db5', '#5b6bbd'], geo = new THREE.BoxGeometry(.3, .026, .23), folders = [];
-  for (let i = 0; i < 12; i++) { const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: cols[i % 4], roughness: .75 }));
-    m.position.set(Math.sin(i * 2.3) * .016, .013 + i * .028, Math.cos(i * 1.7) * .012); m.rotation.y = Math.sin(i * 1.3) * .14; m.castShadow = true; m.visible = false; g.add(m); folders.push(m); }
-  const hit = new THREE.Mesh(new THREE.BoxGeometry(.6, .55, .5), new THREE.MeshBasicMaterial({ visible: false })); hit.position.y = .22; g.add(hit);   // 好點一點
+  const folders = [];
+  if (p.cards) {   // 桌上模型：老師的指令卡攤在桌上（兩排，一張＝一件待辦）
+    const cv = document.createElement('canvas'); cv.width = 128; cv.height = 180; const x = cv.getContext('2d');
+    x.fillStyle = '#fffaf0'; x.fillRect(0, 0, 128, 180); x.fillStyle = '#f5c518'; x.fillRect(0, 0, 128, 42);
+    x.fillStyle = '#3b2a10'; x.font = `800 26px ${F}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('指令', 64, 22);
+    x.fillStyle = '#cfc7b8'; for (let i = 0; i < 5; i++) x.fillRect(16, 64 + i * 22, i === 4 ? 58 : 96, 7);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const back = new THREE.MeshStandardMaterial({ color: '#f5c518', roughness: .6 }), face = new THREE.MeshStandardMaterial({ map: tex, roughness: .85 });
+    const bg = new THREE.BoxGeometry(1.0, .05, 1.4), fg = new THREE.PlaneGeometry(.86, 1.22);
+    for (let i = 0; i < 12; i++) { const c = new THREE.Group(), col = i % 6, row = Math.floor(i / 6);
+      const m = new THREE.Mesh(bg, back); m.castShadow = true; c.add(m); const f = new THREE.Mesh(fg, face); f.rotation.x = -Math.PI / 2; f.position.y = .027; c.add(f);
+      c.position.set((col - 2.5) * .95 + row * .4, .025 + i * .012, row * 1.1 - .55); c.rotation.y = (col - 2.5) * -.08 + Math.sin(i * 2.1) * .06; c.visible = false; g.add(c); folders.push(c); }
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(6.4, .6, 3.2), new THREE.MeshBasicMaterial({ visible: false })); hit.position.y = .3; g.add(hit);
+  } else {
+    const cols = ['#e0a43a', '#d9694f', '#2a9db5', '#5b6bbd'], geo = new THREE.BoxGeometry(.3, .026, .23);
+    for (let i = 0; i < 12; i++) { const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: cols[i % 4], roughness: .75 }));
+      m.position.set(Math.sin(i * 2.3) * .016, .013 + i * .028, Math.cos(i * 1.7) * .012); m.rotation.y = Math.sin(i * 1.3) * .14; m.castShadow = true; m.visible = false; g.add(m); folders.push(m); }
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(.6, .55, .5), new THREE.MeshBasicMaterial({ visible: false })); hit.position.y = .22; g.add(hit);   // 好點一點
+  }
   const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
   const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })); spr.renderOrder = 9; spr.center.set(.5, 0); spr.userData.todo = 1;
-  spr.position.set(p.x, p.y + .55, p.z); floor.env.group.add(spr);
+  spr.position.set(p.x, p.y + (p.cards ? 1.2 : .55), p.z + (p.cards ? .9 : 0)); floor.env.group.add(spr);
   return { g, folders, spr, ctx: cv.getContext('2d'), tex, sig: '' };
 }
 function todoDesk() {
   const s = floor && floor.todo; if (!s) return;
   const n = lastTodo ? lastTodo.n || 0 : 0, sig = n + '|' + themeName; if (sig === s.sig) return; s.sig = sig;
   s.folders.forEach((f, i) => { f.visible = i < Math.min(12, n); });
-  const x = s.ctx; x.clearRect(0, 0, 256, 64); x.fillStyle = n ? U.warn : 'rgba(84,94,106,.82)'; x.beginPath(); x.roundRect(6, 6, 244, 52, 26); x.fill();
-  x.fillStyle = '#ffffff'; x.font = `800 27px ${F}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(n ? `老師待辦 ${n}` : '老師待辦：沒有', 128, 33); x.textAlign = 'left';
+  const x = s.ctx, word = '老師待辦';
+  x.clearRect(0, 0, 256, 64); x.fillStyle = n ? U.warn : 'rgba(84,94,106,.82)'; x.beginPath(); x.roundRect(6, 6, 244, 52, 26); x.fill();
+  x.fillStyle = '#ffffff'; x.font = `800 27px ${F}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(n ? `${word} ${n}` : `${word}：沒有`, 128, 33); x.textAlign = 'left';
   s.tex.needsUpdate = true;
 }
 // 培訓教室的螢幕：每份手冊目前的版本、等核准的新版、讀過的人數、公告、正在培訓的人（資料是 app.js 的 hrBoard）
@@ -596,7 +624,7 @@ const EYES = 0x1b1d26, BROWS = 0x3a2a22, MOUTH = 0x8a3b36, SHOES = 0x1d2127;
 // 2026-11-29 老師選 A+B 卡通風格：Q 版比例（頭放大 1.6 倍、身體與腿變短）、卡通著色（三階明暗）、深色描邊、大眼睛加亮點與腮紅。
 const TOON_RAMP = (() => { const t = new THREE.DataTexture(new Uint8Array([110, 190, 255]), 3, 1, THREE.RedFormat);
   t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return t; })();
-const OUTLINE_C = 0x241f2b, OUTLINE_T = .016, HEAD_S = 1.6, HIP_Y = .36;
+const OUTLINE_C = 0x241f2b, OUTLINE_T = .016, HEAD_S = 1.6, HIP_Y = .36, PIECE_H = .07;   // PIECE_H：棋子底座的厚度
 // 描邊：背面朝外推一點的外殼（inverted hull）；方塊改用放大，避免邊角裂開
 function outlineMat() {
   return new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { color: { value: new THREE.Color(OUTLINE_C) }, opacity: { value: 1 }, thick: { value: OUTLINE_T } },
@@ -612,7 +640,7 @@ function addOutlines(root, om) {
     o.add(hull);
   }
 }
-function makePerson(color, look = {}) {
+function makePerson(color, look = {}, piece = false) {   // piece：腳下是 TEAM 顏色的棋子底座（桌上模型），否則是一圈光環
   const g = new THREE.Group(), mats = [];
   const mat = (c, r = .7) => { const m = new THREE.MeshToonMaterial({ color: c, gradientMap: TOON_RAMP }); mats.push(m); return m; };
   const shirt = mat(look.shirt || color, .6), skin = mat(look.skin || SKIN), pants = mat(look.pants || PANTS, .8);
@@ -644,8 +672,9 @@ function makePerson(color, look = {}) {
     const m = new THREE.Mesh(new THREE.CapsuleGeometry(.05, .15, 3, 8), shirt); m.position.y = -.12; pv.add(m);
     const hand = new THREE.Mesh(new THREE.SphereGeometry(.055, 10, 8), skin); hand.position.y = -.25; pv.add(hand); g.add(pv); return pv; };
   const armL = arm(-1), armR = arm(1);
-  const ring = new THREE.Mesh(new THREE.RingGeometry(.34, .42, 32), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .75, side: THREE.DoubleSide, depthWrite: false }));
-  ring.rotation.x = -Math.PI / 2; ring.position.y = .02; ring.userData.noOutline = true; g.add(ring);
+  const ring = piece ? new THREE.Mesh(new THREE.CylinderGeometry(.36, .42, .07, 28), new THREE.MeshToonMaterial({ color, gradientMap: TOON_RAMP }))
+    : new THREE.Mesh(new THREE.RingGeometry(.34, .42, 32), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .75, side: THREE.DoubleSide, depthWrite: false }));
+  if (piece) ring.position.y = -.035; else { ring.rotation.x = -Math.PI / 2; ring.position.y = .02; } ring.userData.noOutline = true; g.add(ring);
   const cup = new THREE.Mesh(new THREE.CylinderGeometry(.045, .04, .1, 10), mat(0xffffff)); cup.position.set(0, -.27, -.03); cup.visible = false; armR.add(cup);
   const doc = new THREE.Mesh(new THREE.BoxGeometry(.2, .03, .27), mat(0xf2c14e)); doc.position.set(0, -.3, -.1); doc.visible = false; armR.add(doc);   // 交辦的文件夾
   dress({ g, head, torso, mat }, look);
@@ -653,7 +682,7 @@ function makePerson(color, look = {}) {
   addOutlines(g, om);
   g.traverse(o => { if (o.isMesh && !o.userData.noOutline && o !== ring) o.castShadow = true; });
   const height = Math.min(1.15, Math.max(.85, Number(look.height) || 1)); g.scale.setScalar(height);
-  return { g, hips, torso, head, armL, armR, legL, legR, eyes, height, ring, cup, doc, mats };
+  return { g, hips, torso, head, armL, armR, legL, legR, eyes, height, ring, cup, doc, mats, piece };
 }
 // Blink about every 4 s (offset per person); called every frame from animate().
 function blink(p, t, ph) { if (!p.eyes) return; const s = (t + ph * 3) % 4.2 < .13 ? .1 : 1; for (const e of p.eyes) e.scale.y = s; }
@@ -699,7 +728,7 @@ function dress({ g, head, torso, mat }, look) {
     add(g, new THREE.BoxGeometry(.07, .022, .014), mat(typeof look.badge === 'string' ? look.badge : 0x3a6fd8, .5), .085, .675, -.171); }
   if (extra.has('gourd')) { const gd = mat(0xb68a5a, .7); add(g, new THREE.SphereGeometry(.12, 12, 10), gd, .04, .5, .21); add(g, new THREE.SphereGeometry(.08, 12, 10), gd, -.02, .7, .21); }
 }
-function setFaded(p, faded) { for (const m of p.mats) { m.transparent = faded; m.depthWrite = !faded; if (m.uniforms) m.uniforms.opacity.value = faded ? .42 : 1; else m.opacity = faded ? .42 : 1; } p.ring.visible = !faded; }
+function setFaded(p, faded) { for (const m of p.mats) { m.transparent = faded; m.depthWrite = !faded; if (m.uniforms) m.uniforms.opacity.value = faded ? .42 : 1; else m.opacity = faded ? .42 : 1; } p.faded = faded; p.ring.visible = !faded; }
 
 // Compact name tag: team-coloured pill with a state dot and the short name. Details live in the panel.
 function makeLabel() {
@@ -709,9 +738,19 @@ function makeLabel() {
   spr.renderOrder = 10; spr.center.set(.5, 0);
   let sig = '';
   function set(d) {
-    const s = JSON.stringify([d.name, d.teamColor, d.stateColor, d.faded]); if (s === sig) return; sig = s;
+    const s = JSON.stringify([d.name, d.abbr, d.full, d.teamColor, d.stateColor, d.faded]); if (s === sig) return; sig = s;
     ctx.clearRect(0, 0, 256, 64);
     const F = '"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';
+    if (!d.full) {   // 一字圓章：TEAM 顏色的圓、白邊、右上角是狀態點
+      const cx = 128, cy = 29, r = 25; ctx.globalAlpha = d.faded ? .55 : 1;
+      ctx.fillStyle = d.teamColor; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(121, 51); ctx.lineTo(128, 61); ctx.lineTo(135, 51); ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.92)'; ctx.beginPath(); ctx.arc(cx, cy, r - 2.5, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#0b141c'; ctx.font = `800 31px ${F}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(d.abbr || d.name.slice(0, 1), cx, cy + 1); ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(cx + 20, cy - 18, 10, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = d.stateColor; ctx.beginPath(); ctx.arc(cx + 20, cy - 18, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1; out.frac = 62 / 256; tex.needsUpdate = true; return;
+    }
     ctx.font = `700 30px ${F}`;
     let name = d.name; while (name.length > 1 && ctx.measureText(name).width > 180) name = name.slice(0, -1);
     if (name !== d.name) name += '…';
@@ -756,6 +795,7 @@ const held = new Map();     // anchor id -> key
 let lastGroups = [], lastOpts = { fresh: new Set(), active: true }, firstPlacement = true;
 
 const nickOf = g => g.nick || g.account.split('@')[0];
+const abbrOf = g => ABBR.get(nickOf(g)) || [...nickOf(g).replace(/^[小阿](?=.)/, '')][0] || '?';
 const partyName = q => window.cloudlogBridge && window.cloudlogBridge.name ? window.cloudlogBridge.name(q) : (q && (q.name || String(q.account || '').split('@')[0])) || '—';
 function colorOf(g) { const m = /var\((--[\w-]+)\)/.exec(g.team ? g.team.hue : ''); return css(m ? m[1] : '--t5') || '#888'; }
 function release(key) { for (const [id, k] of held) if (k === key) held.delete(id); }
@@ -764,12 +804,14 @@ function claim(key, list) { for (const a of list) { const h = held.get(a.id); if
 const homeOf = new Map();    // key -> 他那一間（三層樓：座位不夠時站在自己那間）
 function planSeats(groups) {
   deskOf.clear(); homeOf.clear();
-  if (floor.rooms.some(r => r.who)) {   // 三層樓：依房間坐（人資 → 培訓教室的人資座位、其他 AI → 夥伴辦公室、有自己辦公室的 TEAM → 那間、其他人 → 專案室），同一間依暱稱排
-    const roomOf = g => floor.rooms.find(r => r.who && (g.isHr ? r.who.hr : g.ext ? r.who.ext : (r.who.teams || []).includes(g.teamKey)))
-      || floor.rooms.find(r => r.who && r.who.rest) || floor.office;
-    const by = new Map(); for (const g of groups) { const r = roomOf(g); homeOf.set(g.key, r); if (!by.has(r)) by.set(r, []); by.get(r).push(g); }
-    for (const [r, list] of by) { const seats = r.anchors.seats.filter(s => s.desk);
-      list.sort((a, b) => nickOf(a).localeCompare(nickOf(b), 'zh-Hant')).forEach((g, i) => { if (seats[i]) deskOf.set(g.key, seats[i]); }); }
+  if (floor.rooms.some(r => r.who)) {   // 依房間坐（人資 → 培訓教室的人資座位、其他 AI → 夥伴辦公室、有自己辦公室的 TEAM → 那間、其他人 → 專案室），同一組依暱稱排
+    // 同一種人可以有好幾間（離岸風場的夥伴 AI 坐兩座平台）：座位接起來依序坐
+    const mine = g => floor.rooms.filter(r => r.who && (g.isHr ? r.who.hr : g.ext ? r.who.ext : (r.who.teams || []).includes(g.teamKey)));
+    const roomsOf = g => { const l = mine(g); return l.length ? l : [floor.rooms.find(r => r.who && r.who.rest) || floor.office]; };
+    const by = new Map(); for (const g of groups) { const rs = roomsOf(g), k = rs.map(r => r.id).join(); if (!by.has(k)) by.set(k, { rs, list: [] }); by.get(k).list.push(g); }
+    for (const { rs, list } of by.values()) { const seats = rs.flatMap(r => r.anchors.seats.filter(s => s.desk));
+      list.sort((a, b) => nickOf(a).localeCompare(nickOf(b), 'zh-Hant')).forEach((g, i) => { const s = seats[i];
+        if (s) deskOf.set(g.key, s); homeOf.set(g.key, s ? rs.find(r => r.anchors.seats.includes(s)) : rs[0]); }); }
     return;
   }
   const seats = floor.office.anchors.seats, gs = floor.env.groupSize || 6;
@@ -798,8 +840,9 @@ function jitter(a, key, r = .45) {
   return { ...a, id: a.id + '~', position: [sx, -sz, 0], shared: true };
 }
 // 休息去處：打亂順序；多層的場景大約三分之二的時候先挑同一層的（三層樓很寬，換樓層要走很遠、坐電梯）
-function restSpots(ag) {
-  const pool = [...floor.rest].sort(() => Math.random() - .5), fy = ag.fy || 0, same = s => Math.abs((s.fy || 0) - fy) < .5;
+function restSpots(ag) {   // 有島的場景（離岸風場）先挑同一座平台或船上的，換島要坐交通船
+  const pool = [...floor.rest].sort(() => Math.random() - .5), fy = ag.fy || 0, I = floor.env.islandAt, pos = ag.p.g.position, here = I ? I(pos.x, pos.z) : null;
+  const same = I ? s => { const q = B2T(s.position); return I(q.x, q.z) === here; } : s => Math.abs((s.fy || 0) - fy) < .5;
   return Math.random() < .65 ? [...pool.filter(same), ...pool.filter(s => !same(s))] : pool;
 }
 function targetFor(ag) {
@@ -824,7 +867,9 @@ const hashOf = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.char
 // Route: A* on one storey; to change storeys walk to the elevator door (everyone waits at a slightly different spot) and ride.
 // The rest of the way is found when the elevator stops at the new storey (stopAt).
 function route(sx, sz, sfy, gx, gz, gfy, key) {
-  const E = floor.elev;
+  const E = floor.elev, I = floor.env.islandAt;
+  if (I) { const a = I(sx, sz), b = I(gx, gz);   // 離岸風場：到別的平台或船上，先走到碼頭、坐交通船過去，上岸後再找路
+    if (a != null && b != null && a !== b) { const d = floor.env.docks[a]; return [...astar(sx, sz, d.x, d.z, sfy).slice(1), { boat: a, to: b }]; } }
   if (!E || Math.abs((sfy || 0) - (gfy || 0)) < .01) return astar(sx, sz, gx, gz, sfy).slice(1);
   const h = hashOf(key), dx = E.door.x - (h % 3) * .42, dz = E.door.z + ((h >> 3) % 3 - 1) * .26;
   return [...astar(sx, sz, dx, dz, sfy).slice(1), { elev: sfy || 0, to: gfy || 0 }];
@@ -832,6 +877,7 @@ function route(sx, sz, sfy, gx, gz, gfy, key) {
 function placeAt(ag, a) { const p = B2T(a.position); ag.fy = a.fy || 0; ag.gy = groundAt(p.x, p.z, ag.fy); ag.p.g.position.set(p.x, ag.gy, p.z); ag.path = []; arrive(ag, a); }
 function goTo(ag, a) {
   ag.target = a; ag.seated = false; ag.walking = true;
+  if (ag.boat) return;   // 在船上：上岸後再找路
   if (ag.ride) { if (ag.ride.phase !== 'wait') return;   // 已經在電梯裡：到了那一層再找路
     floor.elev.waiting = floor.elev.waiting.filter(x => x !== ag); ag.ride = null; }
   const p = B2T(a.position), cur = ag.p.g.position; ag.path = route(cur.x, cur.z, ag.fy, p.x, p.z, a.fy || 0, ag.key);
@@ -891,7 +937,7 @@ function upsert(g, i) {
   let ag = agents.get(g.key);
   const mode = classify(g), color = colorOf(g);
   if (!ag) {
-    const p = makePerson(new THREE.Color(color), g.look || {}); p.g.userData.key = g.key;
+    const p = makePerson(new THREE.Color(color), g.look || {}, !!floor.env.piece); p.g.userData.key = g.key;
     const label = makeLabel(), bubble = makeBubble();
     ag = { key: g.key, group: g, p, label, bubble, mode, step: i, path: [], walking: false, wait: Infinity, phase: Math.random() * 6, seated: false, ov: null, fy: 0, gy: 0, ride: null, carry: false, docUntil: 0 };
     scene.add(p.g); scene.add(label.spr); scene.add(bubble.spr); agents.set(g.key, ag);
@@ -905,8 +951,9 @@ function upsert(g, i) {
   ag.p.ring.material.color.set(color);
   setFaded(ag.p, mode === 'idle' && !ag.ov); ag.p.cup.visible = mode === 'rest';
   const topic = mode === 'meet' && g.meetMsg ? '說：' + g.meetMsg.content : mode === 'train' && g.trainWhat ? g.trainWhat : mode === 'rest' && ag.activity ? ag.activity : actOf(g).topic;
-  ag.label.set({ team: g.team ? g.team.label : '—', teamColor: color, name: nickOf(g), state: STATES[mode].label,
-    stateColor: css(STATES[mode].tok) || '#ccc', topic, faded: mode === 'idle' });
+  ag.labelData = { team: g.team ? g.team.label : '—', teamColor: color, name: nickOf(g), abbr: abbrOf(g), state: STATES[mode].label,
+    stateColor: css(STATES[mode].tok) || '#ccc', topic, faded: mode === 'idle' };
+  ag.label.set({ ...ag.labelData, full: nameFull });
   const desk = deskFor(ag), scr = floor.screens.get(desk.id); if (scr) scr.agent = ag;
 }
 function relabelAll() { if (floor || lastGroups.length) update(lastGroups, lastOpts); }
@@ -929,7 +976,7 @@ function update(groups, opts = {}) {
   if (plan && plan !== [...deskOf.entries()].map(([k, a]) => k + a.id).join()) for (const ag of agents.values()) if (!ag.ov && ag.target && /:seat/.test(ag.target.id)) goTo(ag, targetFor(ag));   // seating changed
   assignMeetRooms();
   const keep = new Set(groups.map(g => g.key));
-  for (const [k, ag] of agents) if (!keep.has(k)) { scene.remove(ag.p.g); scene.remove(ag.label.spr); scene.remove(ag.bubble.spr); release(k); agents.delete(k); }
+  for (const [k, ag] of agents) if (!keep.has(k)) { scene.remove(ag.p.g); scene.remove(ag.label.spr); scene.remove(ag.bubble.spr); dropBoat(ag); release(k); agents.delete(k); }
   for (const scr of floor.screens.values()) scr.agent = null;
   groups.forEach((g, i) => upsert(g, i));
   for (const scr of floor.screens.values()) if (!scr.agent && scr.sig !== 'off') drawOff(scr);
@@ -947,7 +994,7 @@ function decorate() {
     const d = s.deco; if (!d) continue; const ag = who.get(s.id), col = ag && colorOf(ag.group), on = !!ag && LIT.has(ag.mode);
     for (const [m, k, base] of d.tint || []) m.color.set(col ? mixHex(col, '#ffffff', k) : base);
     if (d.empty) d.empty.visible = !ag;
-    if (d.lamp) { d.lamp.emissive.set(on ? (T.palette.lampOn || '#ffe39a') : '#000000'); d.lamp.emissiveIntensity = on ? 1 : 0; }
+    if (d.lamp) { d.lamp.emissive.set(on ? ((T.palette || {}).lampOn || '#ffe39a') : '#000000'); d.lamp.emissiveIntensity = on ? 1 : 0; }
     if (d.glow) d.glow.visible = on;
   }
 }
@@ -962,19 +1009,31 @@ function renderLegend() {
   const rv = document.createElement('button'); rv.type = 'button'; rv.textContent = '重設視角'; rv.onclick = () => { if (floor) { closeMenu(); viewAz = null; fit(true); } }; legend.append(rv);
   const ro = document.createElement('button'); ro.type = 'button'; ro.textContent = '旋轉 45°'; ro.title = '從另一個角度看（也可以按住右鍵或用兩指旋轉）';
   ro.onclick = () => { if (floor) { closeMenu(); rotateView(1); } }; legend.append(ro);
-  const t = document.createElement('button'); t.type = 'button'; t.textContent = showNames ? '隱藏名牌' : '顯示名牌';
-  t.onclick = () => { showNames = !showNames; try { localStorage.setItem('cloudlog.names', showNames ? '1' : '0'); } catch {} renderLegend(); };
+  const t = document.createElement('button'); t.type = 'button'; t.textContent = NAME_TEXT[nameMode]; t.title = '名牌：一字（拉近看自動換成全名）→ 全名 → 隱藏';
+  t.onclick = () => { nameMode = NAME_MODES[(NAME_MODES.indexOf(nameMode) + 1) % NAME_MODES.length]; showNames = nameMode !== 'off'; try { localStorage.setItem('cloudlog.names', nameMode); } catch {} renderLegend(); };
   legend.append(t);
   const lt = document.createElement('button'); lt.type = 'button'; lt.textContent = LITE ? '一般畫質' : (slowHint ? '畫面慢？試試輕量模式' : '輕量模式');
   lt.title = '輕量模式：降低解析度與更新頻率、不畫影子，較慢的電腦也順暢'; if (slowHint && !LITE) lt.classList.add('hot');
   lt.onclick = () => { LITE = !LITE; slowHint = false; try { localStorage.setItem('cloudlog.lite', LITE ? '1' : '0'); } catch {}
     renderer.setPixelRatio(pixelRatio()); renderer.shadowMap.enabled = !LITE; floor && floor.env.group.traverse(o => { if (o.material) o.material.needsUpdate = true; }); resize(); renderLegend(); };
   legend.append(lt);
-  // 外觀：晨光、夜班輪流切換（舊的格子公寓、劇場式標 hidden，只能用網址 ?theme= 打開；打開時按一下回到第一個外觀）
-  if (THEME_LIST.length > 1 || (THEME_LIST.length && !THEME_LIST.includes(themeName))) { const tb = document.createElement('button'); tb.type = 'button'; tb.textContent = '外觀：' + (T.label || themeName);
-    tb.title = '切換辦公室外觀（只改外觀，會議、指令等功能不變）'; tb.onclick = () => setTheme(THEME_LIST[(THEME_LIST.indexOf(themeName) + 1) % THEME_LIST.length]); legend.append(tb); }
+  // 場景（桌上模型、離岸風場）與時間（白天、夜晚）：themes.js 的 family、night。標 hidden 的舊場景（三層樓、格子公寓、劇場式）只能用網址 ?theme= 打開，
+  // 打開時按「場景」回到第一個場景
+  const famOf = k => (THEMES[k] && THEMES[k].family) || k, fams = [...new Set(THEME_LIST.map(famOf))], hiddenNow = !THEME_LIST.includes(themeName);
+  if (fams.length > 1 || (fams.length && hiddenNow)) { const sb = document.createElement('button'); sb.type = 'button'; sb.textContent = '場景：' + ((floor && floor.env.title) || T.label || themeName);
+    sb.title = '切換辦公室場景（只改畫面，會議、指令等功能不變）';
+    sb.onclick = () => { const next = fams[(fams.indexOf(famOf(themeName)) + 1) % fams.length];
+      setTheme(THEME_LIST.find(k => famOf(k) === next && !!THEMES[k].night === !!T.night) || THEME_LIST.find(k => famOf(k) === next)); };
+    legend.append(sb); }
+  const twin = THEME_NAMES.find(k => k !== themeName && famOf(k) === famOf(themeName) && !!THEMES[k].night !== !!T.night && (hiddenNow || THEME_LIST.includes(k)));
+  if (twin) { const nb = document.createElement('button'); nb.type = 'button'; nb.textContent = '時間：' + (T.label || (T.night ? '夜晚' : '白天'));
+    nb.title = '切換白天／夜晚'; nb.onclick = () => setTheme(twin); legend.append(nb); }
   if (floor) { const caps = floor.meets.map(r => r.cap).join('／'), narrow = box.clientWidth < 560;
-    if (floor.env.title) {   // 三層樓
+    if (floor.env.summary) {   // 桌上模型、離岸風場：場景自己說有哪些地方
+      const offs = floor.rooms.filter(r => r.kind === 'office'), seats = offs.reduce((s, r) => s + r.anchors.seats.length, 0);
+      info.textContent = narrow ? `${floor.env.title}・${T.label} · ${agents.size} 位代理人`
+        : `${floor.env.title}（${T.label}）：${floor.env.summary({ offices: offs.length, seats, meets: floor.meets.length, caps })} · ${agents.size} 位代理人`;
+    } else if (floor.env.title) {   // 三層樓
       const offs = floor.rooms.filter(r => r.kind === 'office'), seats = offs.reduce((s, r) => s + r.anchors.seats.length, 0);
       info.textContent = narrow ? `${floor.env.title}・${T.label} · ${agents.size} 位代理人`
         : `${floor.env.title}（${T.label}）：${offs.length} 間辦公室（${seats} 席） ＋ ${floor.meets.length} 間會議室（${caps} 人） ＋ 培訓教室 ＋ 老師辦公室 · ${agents.size} 位代理人`;
@@ -990,9 +1049,11 @@ function animate(ag, dt, t) {
   const p = ag.p, ph = ag.phase;
   blink(p, t, ph);
   p.doc.visible = ag.carry || ag.docUntil > t;
-  if (ag.walking && ag.path.length && !Array.isArray(ag.path[0])) {   // 走到電梯口了：按電梯、排隊
-    const it = ag.path.shift(); ag.ride = { from: it.elev, to: it.to, phase: 'wait' }; floor.elev.waiting.push(ag);
+  if (ag.walking && ag.path.length && !Array.isArray(ag.path[0])) {   // 走到電梯口（按電梯、排隊）或碼頭（叫交通船）了
+    const it = ag.path.shift();
+    if (it.boat != null) startBoat(ag, it); else { ag.ride = { from: it.elev, to: it.to, phase: 'wait' }; floor.elev.waiting.push(ag); }
   }
+  if (ag.boat) { boatAnim(ag, dt, t); return; }
   if (ag.ride) { rideAnim(ag, dt, t); return; }
   if (ag.walking) {
     if (!ag.path.length) { arrive(ag, ag.target); }
@@ -1003,14 +1064,15 @@ function animate(ag, dt, t) {
       if (d <= sp) { pos.x = tx; pos.z = tz; ag.path.shift(); } else { pos.x += dx / d * sp; pos.z += dz / d * sp; }
       if (d > 1e-3) p.g.rotation.y = Math.atan2(-dx, -dz);
       const sw = Math.sin(t * 9 + ph), gy = groundAt(pos.x, pos.z, ag.fy); ag.gy += (gy - ag.gy) * Math.min(1, dt * 12);
-      p.g.position.y = ag.gy + Math.abs(sw) * .035; p.hips.rotation.x = 0;
+      p.g.position.y = ag.gy + (p.piece ? PIECE_H : 0) + Math.abs(sw) * .035; p.hips.rotation.x = 0; if (p.piece) p.ring.visible = !p.faded;
       p.armL.rotation.set(sw * .55, 0, 0); p.armR.rotation.set(ag.carry ? 1.0 : -sw * .55, 0, 0); p.head.rotation.set(0, 0, 0); p.torso.scale.y = 1; p.cup.visible = false;
       poseLegs(p, sw * .5, false);
       return;
     }
   }
   ag.gy = groundAt(p.g.position.x, p.g.position.z, ag.fy);
-  p.g.position.y = ag.gy + (ag.seated ? .47 - HIP_Y * (p.height || 1) + (ag.target && ag.target.lift || 0) : 0);   // 短腿的 Q 版人物坐下時把身體抬到座位高度
+  if (p.piece) p.ring.visible = !p.faded && !ag.seated;   // 棋子底座：坐下時收起來
+  p.g.position.y = ag.gy + (ag.seated ? .47 - HIP_Y * (p.height || 1) + (ag.target && ag.target.lift || 0) : p.piece ? PIECE_H : 0);   // 短腿的 Q 版人物坐下時把身體抬到座位高度
   p.hips.rotation.x = ag.seated ? Math.PI / 2 : 0; poseLegs(p, 0, ag.seated);
   p.head.rotation.set(0, 0, 0); p.armL.rotation.set(0, 0, 0); p.armR.rotation.set(0, 0, 0); p.torso.scale.y = 1;
   const m = ag.ov ? ag.ov.steps[ag.ov.i].anim : ag.mode === 'rest' ? (ag.restPhase === 'out' ? (ag.seated ? 'relax' : 'patrol') : 'sip') : ag.mode;
@@ -1047,6 +1109,37 @@ function rideAnim(ag, dt, t) {
   }
   if (R.phase === 'ride') { const s = E.slots[R.slot]; pos.set(E.x + s[0], E.y, E.z + s[1]); p.g.rotation.y = Math.PI; poseLegs(p, 0, false); return; }
   pos.y = R.from; p.g.rotation.y = Math.atan2(-(E.x - pos.x), -(E.z - pos.z)); poseLegs(p, 0, false); p.head.rotation.x = -.15;   // 等電梯：抬頭看樓層
+}
+// 交通船（離岸風場）：每趟一艘小船從這座平台的碼頭開到那一座。下船梯（0.9 秒）→ 沿海上航道開過去 → 爬上碼頭，再找路到目的地
+function startBoat(ag, it) {
+  const env = floor.env, pts = env.boatPath(it.boat, it.to), obj = env.makeBoat(), pos = ag.p.g.position;
+  obj.position.set(pts[0][0], env.seaY, pts[0][1]); obj.rotation.y = Math.atan2(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]); env.group.add(obj);
+  ag.boat = { obj, pts, seg: 0, u: 0, phase: 'down', k: 0, fx: pos.x, fy0: pos.y, fz: pos.z, to: it.to };
+}
+function dropBoat(ag) { if (!ag.boat) return; const o = ag.boat.obj; if (o.parent) o.parent.remove(o); o.traverse(m => { if (m.geometry && !m.geometry.userData.shared) m.geometry.dispose(); }); ag.boat = null; }
+function boatAnim(ag, dt, t) {
+  const p = ag.p, B = ag.boat, env = floor.env, pos = p.g.position, o = B.obj, bob = Math.sin(t * 2.1 + ag.phase) * .07, deck = env.seaY + (env.boatDeck || .55) + bob;
+  p.hips.rotation.x = 0; p.head.rotation.set(0, 0, 0); p.armL.rotation.set(0, 0, 0); p.armR.rotation.set(ag.carry ? 1.0 : 0, 0, 0); p.torso.scale.y = 1; p.cup.visible = false; poseLegs(p, 0, false);
+  o.position.y = env.seaY + bob; o.rotation.z = Math.sin(t * 1.6 + ag.phase) * .045;
+  if (B.phase !== 'go') {   // 下船（碼頭 → 船）或上岸（船 → 碼頭）：0.9 秒，中間跳一下
+    B.k = Math.min(1, B.k + dt / .9); const k = B.k, up = B.phase === 'up';
+    const a = up ? [o.position.x, deck, o.position.z] : [B.fx, B.fy0, B.fz], b = up ? [B.dx, B.dy, B.dz] : [o.position.x, deck, o.position.z];
+    pos.set(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k + Math.sin(Math.PI * k) * .3, a[2] + (b[2] - a[2]) * k);
+    if (Math.hypot(b[0] - a[0], b[2] - a[2]) > .05) p.g.rotation.y = Math.atan2(-(b[0] - a[0]), -(b[2] - a[2]));
+    poseLegs(p, Math.sin(k * Math.PI * 3) * .4, false);
+    if (k < 1) return;
+    if (!up) { B.phase = 'go'; return; }
+    dropBoat(ag); ag.fy = 0; ag.gy = pos.y = groundAt(pos.x, pos.z, 0); ag.walking = true;   // 上岸了：從碼頭找路
+    const tp = B2T(ag.target.position); ag.path = route(pos.x, pos.z, 0, tp.x, tp.z, ag.target.fy || 0, ag.key); return;
+  }
+  let rem = (env.boatSpeed || 3.6) * dt;   // 沿航道開
+  while (rem > 0 && B.seg < B.pts.length - 1) { const a = B.pts[B.seg], b = B.pts[B.seg + 1], L = Math.max(1e-3, Math.hypot(b[0] - a[0], b[1] - a[1])), left = (1 - B.u) * L;
+    if (rem < left) { B.u += rem / L; rem = 0; } else { rem -= left; B.seg++; B.u = 0; } }
+  const i = Math.min(B.seg, B.pts.length - 2), a = B.pts[i], b = B.pts[i + 1], u = B.seg > i ? 1 : B.u;
+  o.position.x = a[0] + (b[0] - a[0]) * u; o.position.z = a[1] + (b[1] - a[1]) * u;
+  const want = Math.atan2(b[0] - a[0], b[1] - a[1]); let d = want - o.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); o.rotation.y += d * Math.min(1, dt * 3);
+  pos.set(o.position.x, deck, o.position.z); p.g.rotation.y = o.rotation.y + Math.PI;   // 站在船上面向船頭
+  if (B.seg >= B.pts.length - 1) { const dk = env.docks[B.to]; Object.assign(B, { phase: 'up', k: 0, dx: dk.x, dz: dk.z, dy: groundAt(dk.x, dk.z, 0) }); }
 }
 // One car. It stops where riders want to get off or people wait (and there is room), nearest first in its current direction;
 // at a stop the doors stay open 1.4 s while people walk out and in.
@@ -1097,7 +1190,7 @@ function queueHandoffs(list) {
 function stepHandoffs(t) {
   for (let i = later.length - 1; i >= 0; i--) if (t >= later[i].t) { const f = later[i].fn; later.splice(i, 1); f(); }
   if (!handQ.length || t < handAt || !lastOpts.active) return;
-  if ([...agents.values()].some(ag => ag.ov && ag.ov.kind === 'handoff')) return;
+  if (courier || [...agents.values()].some(ag => ag.ov && ag.ov.kind === 'handoff')) return;
   const from = handQ[0].from, batch = handQ.filter(q => q.from === from).slice(0, 4);
   handQ = handQ.filter(q => !batch.includes(q)); markSeen(batch); handAt = t + 3;
   const ag = agents.get(from); if (ag) deliver(ag, batch.filter(h => h.to !== from && agents.get(h.to)));
@@ -1112,6 +1205,7 @@ function nearSpot(to, key) {   // 收件人旁邊空著的地方（他正在走�
 }
 function deliver(ag, list) {
   if (!ag || !list.length || !floor) return;
+  if (floor.env.courier) return sendCourier(ag, list);   // 桌上模型、離岸風場：不用走過去，指令卡（無人機）飛過去
   release(ag.key);
   const steps = list.map((h, i) => { const to = agents.get(h.to);
     return { toFn: () => nearSpot(to, ag.key), anim: 'hand', hold: 3.6, say: '交辦：' + h.title, onArrive: () => {
@@ -1119,6 +1213,32 @@ function deliver(ag, list) {
       later.push({ t: now() + 1.3, fn: () => { if (agents.get(to.key) !== to) return; say(to, '收到！', 3); to.docUntil = now() + 6; if (i === list.length - 1) ag.carry = false; } }); } }; });
   ag.ov = { kind: 'handoff', steps, i: 0, label: '送交辦給 ' + list.map(h => nickOf(agents.get(h.to).group)).join('、') };
   ag.carry = true; setFaded(ag.p, false); runStep(ag);
+}
+
+// 飛過去的交辦（場景的 courier：桌上模型是一張黃色指令卡、離岸風場是載著文件夾的無人機）：派的人伸手遞出，依序飛到每位收件人，到了對方說「收到！」
+let courier = null;
+function sendCourier(ag, list) {
+  const legs = list.map(h => ({ h, to: agents.get(h.to) })).filter(l => l.to); if (!legs.length) return;
+  legs.forEach(l => { l.sec = Math.max(1.4, .8 + ag.p.g.position.distanceTo(l.to.p.g.position) / 7); });
+  const hold = .6 + legs.reduce((s, l) => s + l.sec + 1.1, 0) + .8;
+  ag.ov = { kind: 'handoff', steps: [{ anim: 'hand', hold, say: '交辦：' + legs.map(l => l.h.title).join('、') }], i: 0, label: '送交辦給 ' + legs.map(l => nickOf(l.to.group)).join('、') };
+  ag.carry = false; setFaded(ag.p, false); runStep(ag);
+  courier = { from: ag, legs, i: 0, t0: now() + .6 };
+}
+function stepCourier(t) {
+  const C = floor && floor.env.courier; if (!C) return;
+  const c = courier; if (!c) { C.obj.visible = false; return; }
+  if (t < c.t0) return;
+  const L = c.legs[c.i], to = L && L.to;
+  if (!to || agents.get(to.key) !== to || agents.get(c.from.key) !== c.from) { C.obj.visible = false; courier = null; return; }
+  const a = c.from.p.g.position, b = to.p.g.position, k = Math.min(1, (t - c.t0) / L.sec), e = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+  const h = (C.lift || 2) + a.distanceTo(b) * .12;
+  C.obj.visible = true;
+  C.obj.position.set(a.x + (b.x - a.x) * e, 1.1 + a.y + (b.y - a.y) * e + Math.sin(Math.PI * e) * h, a.z + (b.z - a.z) * e);
+  C.obj.rotation.y = Math.atan2(b.x - a.x, b.z - a.z); if (C.spin) C.spin(t);
+  if (k < 1) return;
+  say(to, '收到！', 3); to.docUntil = t + 6; c.i++; c.t0 = t + 1.1;
+  if (c.i >= c.legs.length) { C.obj.visible = false; courier = null; }
 }
 
 renderer.setAnimationLoop(() => {
@@ -1133,17 +1253,20 @@ renderer.setAnimationLoop(() => {
   if (t - (floor.scrT || 0) > (LITE ? 2 : .5)) { floor.scrT = t; for (const scr of floor.screens.values()) if (scr.agent) drawScreen(scr, scr.agent, t); drawBig(); drawBoards(); }
   if (floor.todo) { const s = 62 * pxWorld(); floor.todo.spr.scale.set(s, s / 4, 1); floor.todo.spr.visible = showNames; }
   for (const s of floor.tags) { const k = pxWorld() * (aspect < 1 ? .4 : .48); s.scale.set(s.userData.px[0] * k, s.userData.px[1] * k, 1); }   // k 和 placeTags() 的一樣
+  // 一字名牌拉近看（每公尺超過 48 像素）自動換成全名，拉遠（低於 40）換回來
+  const ppm = 1 / pxWorld(), full = nameMode === 'full' || (nameMode === 'abbr' && (nameFull ? ppm > 40 : ppm > 48));
+  if (full !== nameFull) { nameFull = full; for (const ag of agents.values()) if (ag.labelData) ag.label.set({ ...ag.labelData, full }); }
   for (const ag of agents.values()) {
     animate(ag, dt, t);
     const gp = ag.p.g.position;
     ag.label.spr.visible = showNames;
     ag.label.spr.position.set(gp.x, 1.42 * (ag.p.height || 1) + gp.y + (ag.labelDy || 0), gp.z);
-    const s = (aspect < 1 ? 92 : 108) * pxWorld(); ag.label.spr.scale.set(s, s / 4, 1);
+    const s = (aspect < 1 ? 84 : 94) * pxWorld(); ag.label.spr.scale.set(s, s / 4, 1);
     const bb = ag.bubble; if (bb.spr.visible && t > bb.until) bb.spr.visible = false;
     if (bb.spr.visible) { bb.spr.position.copy(ag.label.spr.position); bb.spr.center.y = showNames ? -.75 : 0; bb.spr.scale.set(s * 2, s * 2 * 96 / 512, 1); }
   }
   stepElevator(dt);
-  stepHandoffs(t);
+  stepHandoffs(t); stepCourier(t);
   declutter(dt);
   meetingTalk(t);
   stepFly(t);

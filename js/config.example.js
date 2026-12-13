@@ -25,14 +25,18 @@ window.AGENT_OFFICE_CONFIG = {
   // agents 裡標 keep: true 的人不受這個規則影響（例如只在有指令時才工作的代理人）。
   dismissDays: 14,
 
-  // 辦公室外觀：三層樓辦公室（畫法在 js/tower.js）有 'tower' 晨光、'towerNight' 夜班兩種，預設用哪一個寫在這裡。
-  // 使用者在辦公室下方按「外觀」可以自己切換，瀏覽器會記住。只改外觀，會議、指令等功能不變。
-  // 三層樓的房間：1F 大廳（大螢幕）、人資・培訓教室、夥伴辦公室（有 ext 代理人才有）；2F 每個有兩人以上的 TEAM 一間辦公室，
-  //   其他人坐「專案室」；3F 大、小會議室與老師辦公室（桌上的文件夾＝老師待辦）。人資的座位在培訓教室（hr 設定的人）。
-  // 舊的 'cells' 格子公寓、'theater' 劇場式只能用網址 ?theme=cells 打開。
-  // 想微調配色，可以在這裡加 themes: { tower: { palette: { wall: '#eef4f7' } } }（欄位見 js/tower.js 的 DEF）。
-  theme: 'tower',
-  // （可省略）三層樓大門接待櫃台與電梯塔頂的招牌文字；空字串就不掛。
+  // 辦公室外觀，預設用哪一個寫在這裡；使用者在辦公室下方按「場景」「時間」可以自己切換，瀏覽器會記住。只改外觀，會議、指令等功能不變。
+  //   'wind' 離岸風場（js/wind.js）：前 3 個有兩人以上的 TEAM 各一座風機平台，其他人坐「專案・個人」平台，ext 代理人坐「夥伴 AI」平台
+  //     （座位＝人數＋1，一座最多 6 席，多了就分成兩座）；中間的變電站是會議甲板（大螢幕、大小兩張會議桌）；南邊的運維母船有老師的位子
+  //     （桌上的文件夾＝老師待辦）、人資・培訓、咖啡角。換平台的人搭交通船，交辦由無人機送。
+  //   'table' 桌上模型（js/table.js）：老師桌上的一盤六角格模型，前 2 個有兩人以上的 TEAM 各一區，其他人坐「專案・個人」區、
+  //     ext 代理人坐「夥伴 AI」區；中間兩張圓會議桌，南邊人資・培訓與咖啡角，北邊的平板是大螢幕，盤子旁的黃色指令卡＝老師待辦，
+  //     交辦是一張指令卡飛過去。
+  //   兩個都有夜晚版 'windNight'、'tableNight'。人資的座位在培訓區（hr 設定的人）。
+  // 舊的 'tower' 三層樓、'cells' 格子公寓、'theater' 劇場式只能用網址 ?theme=tower 打開。
+  // 想微調配色，可以在這裡加 themes: { wind: { palette: { sea: '#2a7fb0' } } }（欄位見 js/wind.js 的 WDEF、js/table.js 的 TDEF）。
+  theme: 'wind',
+  // （可省略）三層樓大門接待櫃台與電梯塔頂的招牌文字；空字串就不掛（只有三層樓用得到）。
   building: '',
 
   // （可省略）代理人暱稱與 3D 外觀，以 email＋TEAM 對應；沒列到的顯示 email 的 @ 前段。
@@ -40,6 +44,7 @@ window.AGENT_OFFICE_CONFIG = {
   //   skin 膚色、pants 褲子、shoes 鞋子、eyes 眼睛、brows 眉毛、glasses 眼鏡、badge 識別證（true 或顏色）、height 身高倍率（0.85～1.15）。
   //   另有 extra 配件（headband、mask、vest、cape、cloak、gourd、hairband）。全部可省略。
   // role（可省略）：主要工作，顯示在人物側欄「負責：…」。
+  // abbr（可省略）：辦公室名牌的一字縮寫；沒寫就去掉開頭的「小」「阿」取第一個字，和前面的人重複就換下一個字。
   // keep: true（可省略）：不受離開規則（dismissDays）影響。
   // hide: true（可省略）：直接不顯示（和離開的人一樣，辦公室與名單都看不到）；拿掉就恢復。
   // ext: true（可省略）：其他 AI（ChatGPT、Gemini…），沒辦法自己寫 Drive，由管理者在看板代貼它的回覆；TEAM 寫平台名稱，見 docs/other-ai.md。

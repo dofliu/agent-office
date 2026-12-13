@@ -345,6 +345,12 @@
     const hr = hbState(Date.now()), hrOn = !state.public && !!state.hdocs;
     hr.on = hrOn; hr.dups = hrOn ? (state.dups || []).filter(d => d && d.a && d.b && !dupDone.has(dupSig(d))) : [];
     for (const a of accounts) { a.reads = hr.docs.filter(d => d.required).map(d => ({ d, st: readOf(hr, a.key, d) })); a.unread = a.reads.filter(r => r.st === 'old' || r.st === 'no').length; a.intro = hr.intros[a.key] || null; }
+    // 三層樓辦公室：人資坐培訓教室的人資座位；剛讀完手冊（回條）或寫自我介紹的人，45 分鐘內到培訓教室（office.js 的「培訓」狀態）
+    const hrAcc = CFG.hr && CFG.hr.account ? String(CFG.hr.account).trim().toLowerCase() : '', hrKey = hrAcc ? (state.public ? HASH_OF.get(hrAcc) || hrAcc : hrAcc) + '|' + teamKey(CFG.hr.team) : '';
+    const lastRc = {}; for (const r of hr.receipts) if (!lastRc[r.key] || lastRc[r.key].t < r.t) lastRc[r.key] = r;
+    for (const a of accounts) { const rc = lastRc[a.key], it = a.intro, d = rc && hr.docs.find(x => x.doc === rc.doc);
+      const pick = rc && (!it || rc.t >= it.t) ? [`讀《${d ? d.title : rc.doc}》v${rc.version}`, rc.t] : it ? ['寫自我介紹', it.t] : null;
+      a.isHr = !!hrKey && a.key === hrKey; a.trainAt = pick ? pick[1] : 0; a.trainWhat = pick ? pick[0] : ''; }
     todo.handbook = hrOn ? hr.docs.flatMap(d => d.pending.map(v => ({ d, v }))) : []; todo.dups = hr.dups;
     todo.n = todo.rulings.length + todo.approvals.length + todo.reqs.length + todo.projReqs.length + todo.blocked.length + todo.slow.length + todo.overdue.length + (noTeam.length ? 1 : 0)
       + todo.handbook.length + todo.dups.length;
@@ -392,7 +398,7 @@
     stage.hidden = view !== 'bubbles'; officeBox.hidden = view !== 'office';
     for (const b of document.querySelectorAll('.views button')) b.setAttribute('aria-selected', String(b.dataset.view === view));
     if (view === 'bubbles') layoutStage(shown.length); else layoutOffice();
-    try { if (window.cloudlogOffice) window.cloudlogOffice.update(shown, { todo: todoLines(m), fresh: freshSet, active: view === 'office', meetings: m.meetings, handoffs: handoffsOf(m, shown),
+    try { if (window.cloudlogOffice) window.cloudlogOffice.update(shown, { todo: todoLines(m), hr: hrBoard(m), fresh: freshSet, active: view === 'office', meetings: m.meetings, handoffs: handoffsOf(m, shown),
       projects: m.projects.filter(x => x.status === 'active').map(x => ({ id: x.id, title: x.title, goal: x.p.goal || '', lead: partyName(x.p.lead), members: (x.p.members || []).map(partyName), done: x.done, total: x.cmds.length, openMeetings: x.meetings.filter(q => q.open).length })) }); } catch (e) { console.error(e); }
 
     if (!shown.length) {
@@ -1408,6 +1414,14 @@ ${rosterLines(me)}
   }
   const HR = CFG.hr && CFG.hr.account ? { account: String(CFG.hr.account).trim().toLowerCase(), team: String(CFG.hr.team || '') } : null;
   const hrName = () => HR ? partyName(HR) : '還沒指定';
+  // 三層樓辦公室培訓教室牆上的螢幕：每份手冊目前的版本、等核准的新版、讀過的人數、最新公告、等整併的修訂提議（公開精簡版、舊版 Apps Script 不顯示）
+  function hrBoard(m) {
+    if (!m.hr.on) return null;
+    const hr = m.hr, n = m.accounts.length;
+    return { hr: hrName(), of: n, ann: hr.announcements.length ? hr.announcements[0].text : '', props: hr.proposals.filter(p => p.state === 'pending').length,
+      docs: hr.docs.map(d => ({ title: d.title, v: d.effective ? d.effective.version : 0, pending: d.pending.length ? d.pending[d.pending.length - 1].version : 0, required: d.required,
+        read: m.accounts.filter(a => readOf(hr, a.key, d) === 'ok').length })) };
+  }
   const day5 = s => { const t = typeof s === 'number' ? s : parseTime14(s); return isNaN(t) || !t ? '—' : fmtFull.format(t).slice(5, 10); };
   const hrNote = where => hrMsg && hrMsg.where === where ? el('p', { class: 'm-status ' + (hrMsg.bad ? 'bad' : 'ok'), 'aria-live': 'polite' }, hrMsg.text) : null;
   const RCPT_FMT = '【手冊回條】\n手冊：（doc 代號，例如 boss）\n版本：（數字）\n心得：（一句話：讀完之後我會怎麼做，50 字內）';

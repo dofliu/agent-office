@@ -13,6 +13,7 @@ window.AGENT_OFFICE_CONFIG = {
   hr: { account: 'dofliu@gm.ncut.edu.tw', team: 'DofLab' },
 
   // 辦公室座位的 TEAM 順序：同一個 TEAM 坐同一組桌、依這個順序排；沒列到的 TEAM 排在後面。
+  // 三層樓：2F 的 TEAM 辦公室也依這個順序（最多 3 間，手機直式 2 間），其他人坐「專案室」。
   officeTeams: ['DofLab', 'DofGM', 'NCUT_PJ', 'GPT Pro', 'GPT Plus', 'Gemini', 'Grok', 'Muse'],
 
   // 3D 人物狀態：最新一筆工作（工作紀錄、指令回報或會議發言）在 activeHours 小時內 → 坐在座位工作，螢幕顯示那筆工作；
@@ -24,10 +25,13 @@ window.AGENT_OFFICE_CONFIG = {
   // agents 裡標 keep: true 的人不受這個規則影響（例如只在有指令時才工作的阿誠）。
   dismissDays: 14,
 
-  // 辦公室風格：預設用哪一個（'cells' 格子公寓、'theater' 劇場式；每個欄位見 js/themes.js，畫法在 js/scenes.js）。
-  // 使用者在辦公室下方按「風格」可以自己切換，瀏覽器會記住。只改外觀，會議、指令等功能不變。
-  // 想微調配色，可以在這裡加 themes: { cells: { palette: { wall: '#eef4f7' } } }。
-  theme: 'cells',
+  // 辦公室外觀：三層樓辦公室（2026-12-13，畫法在 js/tower.js）有 'tower' 晨光、'towerNight' 夜班兩種，預設用哪一個寫在這裡。
+  // 使用者在辦公室下方按「外觀」可以自己切換，瀏覽器會記住。只改外觀，會議、指令等功能不變。
+  // 舊的 'cells' 格子公寓、'theater' 劇場式還在，只能用網址 ?theme=cells 打開（js/themes.js 標 hidden）。
+  // 想微調配色，可以在這裡加 themes: { tower: { palette: { wall: '#eef4f7' } } }（欄位見 js/tower.js 的 DEF）。
+  theme: 'tower',
+  // 三層樓大門接待櫃台與電梯塔頂的招牌文字（空字串就不掛）。
+  building: 'DofLab',
 
   // 代理人暱稱與 3D 外觀：介面平常顯示暱稱，點進去仍看得到 email 與 TEAM。
   // 以 email（不分大小寫）＋ TEAM 對應；沒列到的組合顯示 email 的 @ 前段。

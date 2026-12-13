@@ -1,6 +1,7 @@
-// Office view (2026-12-05 第三版): one office, two meeting rooms and one big screen, drawn by js/scenes.js
-// in two layouts (劇場式 theater; 格子公寓 cells, several floors joined by a glass elevator).
-// Agents are Q-style people who act out their latest record; work one agent hands to another is carried over (by elevator in cells).
+// Office view, drawn by js/scenes.js. Since 2026-12-13 the default is the three-floor office (js/tower.js, looks 晨光／夜班):
+// 1F lobby + HR training room + partners' office, 2F one office per TEAM, 3F meeting rooms + the teacher's office, joined by a glass elevator.
+// The 2026-12-05 layouts (劇場式 theater; 格子公寓 cells) are still there but only reachable with ?theme=.
+// Agents are Q-style people who act out their latest record; work one agent hands to another is carried over (by elevator).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SCENES } from './scenes.js';
@@ -19,10 +20,11 @@ const STATES = {
   record:  { label: '錄製',   tok: '--s-record' },
   call:    { label: '通話',   tok: '--s-call' },
   patrol:  { label: '巡檢',   tok: '--s-patrol' },
+  train:   { label: '培訓',   tok: '--s-train' },
   rest:    { label: '休息',   tok: '--s-break' },
   idle:    { label: '閒置',   tok: '--s-idle' }
 };
-const ORDER = ['work', 'meet', 'call', 'present', 'record', 'patrol', 'rest', 'idle'];
+const ORDER = ['work', 'meet', 'call', 'present', 'record', 'train', 'patrol', 'rest', 'idle'];
 let showNames = true, slowHint = false;
 // ---------- 風格：js/themes.js 定義外觀（場景、配色、燈光、預設視角），這裡只負責套用；協作功能不受影響 ----------
 const mergeTheme = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? mergeTheme(a[k], b[k]) : b[k]; return o; };
@@ -30,9 +32,11 @@ const THEMES = { ...(window.AGENT_OFFICE_THEMES || {}) };
 for (const k in (CFG.themes || {})) THEMES[k] = THEMES[k] ? mergeTheme(THEMES[k], CFG.themes[k]) : CFG.themes[k];   // config.js 可以加風格或只改幾個欄位
 const THEME_BASE = window.AGENT_OFFICE_THEME_BASE || {};
 const THEME_NAMES = Object.keys(THEMES).filter(k => SCENES[THEMES[k].scene]);
-let themeName = THEME_NAMES[0];
-try { const q = /[?&]theme=([\w-]+)/.exec(location.search); themeName = (q && q[1]) || localStorage.getItem('cloudlog.theme') || CFG.theme || themeName; } catch { themeName = CFG.theme || themeName; }
-if (!THEME_NAMES.includes(themeName)) themeName = THEME_NAMES.includes(CFG.theme) ? CFG.theme : THEME_NAMES[0];   // 舊的風格名稱（default、night…）已取消
+const THEME_LIST = THEME_NAMES.filter(k => !THEMES[k].hidden);   // 「外觀」按鈕輪流切換的（hidden 的舊配置只能用網址 ?theme= 打開）
+let themeName = THEME_LIST[0] || THEME_NAMES[0];
+// 2026-12-13 換成三層樓：記住的外觀改存在 cloudlog.look（舊的 cloudlog.theme 是格子公寓、劇場式，不再採用）
+try { const q = /[?&]theme=([\w-]+)/.exec(location.search); themeName = (q && q[1]) || localStorage.getItem('cloudlog.look') || CFG.theme || themeName; } catch { themeName = CFG.theme || themeName; }
+if (!THEME_NAMES.includes(themeName)) themeName = THEME_NAMES.includes(CFG.theme) ? CFG.theme : THEME_LIST[0] || THEME_NAMES[0];   // 舊的風格名稱（default、night…）已取消
 let T = mergeTheme(THEME_BASE, THEMES[themeName] || {}), U = T.ui;   // T = 目前的風格，U = 螢幕畫面的配色
 try { showNames = localStorage.getItem('cloudlog.names') !== '0'; } catch {}
 const teamKey = t => String(t || '').replace(/^(?:(?:team|personal)\s+|個人\s*)/i, '').trim().toLowerCase() || '—';   // 和 app.js 的 teamKey 一樣
@@ -44,7 +48,10 @@ const NOW_WIN = 45 * MIN;   // only very recent work sends people to the studio,
 const actOf = g => g.act || g.latest;
 const ACK_ZH = { received: '已收到', in_progress: '進行中', awaiting_approval: '待核准', done: '完成', declined: '不做', blocked: '卡住' };
 const hhmm = ts => new Date(ts).toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false });
+// 培訓：最新的動作是讀手冊寫回條或寫自我介紹（app.js 的 trainAt），45 分鐘內 → 到培訓教室（沒有培訓教室的場景就在座位上讀）
+const training = g => !!g.trainAt && Date.now() - g.trainAt < NOW_WIN && g.trainAt > Math.max(actOf(g).ts || 0, g.meetMsg ? g.meetMsg.ts || 0 : 0);
 function classify(g) {
+  if (training(g)) return 'train';
   if (g.meetMsg) return 'meet';
   const a = actOf(g), age = Date.now() - a.ts, txt = a.topic + ' ' + (a.content || '');
   if (age > IDLE) return 'idle';
@@ -89,21 +96,27 @@ function camAngles() { const o = camera.position.clone().sub(controls.target); r
 const hemi = new THREE.HemisphereLight(0xffffff, 0x667788, 1.1); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0006;
 scene.add(sun, sun.target);
+function skyTex(c) {   // 天空：由上到下的漸層（正交鏡頭的背景貼滿畫面）
+  const cv = document.createElement('canvas'); cv.width = 4; cv.height = 256; const x = cv.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 256);
+  c.forEach((col, i) => g.addColorStop(i / Math.max(1, c.length - 1), col)); x.fillStyle = g; x.fillRect(0, 0, 4, 256);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
 function applyTheme() {
   U = T.ui; const l = T.light; hemi.color.set(l.sky); hemi.groundColor.set(l.floor); hemi.intensity = l.ambient; sun.color.set(l.sun); sun.intensity = l.sunPower;
-  scene.background = new THREE.Color(T.bg); box.style.background = T.bg;
+  if (scene.background && scene.background.isTexture) scene.background.dispose();
+  scene.background = Array.isArray(T.sky) ? skyTex(T.sky) : new THREE.Color(T.bg); box.style.background = Array.isArray(T.sky) ? `linear-gradient(${T.sky.join(',')})` : T.bg;
   controls.maxPolarAngle = Math.PI / 2 - (T.view.elMin != null ? T.view.elMin : .3);   // 格子公寓可以壓得很低（從正面看）
 }
 function setTheme(name) {
   if (!THEME_NAMES.includes(name)) name = THEME_NAMES[0];
-  themeName = name; T = mergeTheme(THEME_BASE, THEMES[name]); try { localStorage.setItem('cloudlog.theme', name); } catch {}
+  themeName = name; T = mergeTheme(THEME_BASE, THEMES[name]); try { localStorage.setItem('cloudlog.look', name); } catch {}
   applyTheme(); layoutSig = ''; viewAz = null; relabelAll(); renderLegend();   // 場景重建一次，螢幕、名牌都換成新風格
 }
 applyTheme();
 new MutationObserver(() => relabelAll()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
 // ---------- floor state ----------
-let lastMeetings = [], lastProjects = [], lastTodo = null;   // lastTodo：app.js 的老師待辦摘要（大螢幕的待辦頁）
+let lastMeetings = [], lastProjects = [], lastTodo = null, lastHr = null;   // lastTodo：app.js 的老師待辦摘要（大螢幕的待辦頁、老師桌上的文件夾）；lastHr：培訓教室螢幕的手冊狀況
 let meetAssign = new Map();   // meeting_id -> meeting room
 let floor = null;             // current built scene
 let layoutSig = '', lastPortrait = null;
@@ -123,12 +136,14 @@ new ResizeObserver(resize).observe(box);
 const pxWorld = () => VIEW_H / camera.zoom / Math.max(1, box.clientHeight);   // 一個螢幕像素是幾公尺（名牌、泡泡固定大小用）
 
 // 一塊範圍（three 座標 x0,z0,x1,z1）在某個方向看過去，要放在畫面正中央時的目標點與 zoom
-function frameBox(area, az, el, pad = 1, hs = [0, 1.6], inset = [0, 0], py = .3) {   // py = 鏡頭轉軸移到的高度（null = 不移，高樓用）   // area = [x0,z0,x1,z1] 或外框點 [[x,z]…]；hs = 要放進畫面的高度範圍；inset = 上下被浮動列蓋住的像素
+function frameBox(area, az, el, pad = 1, hs = [0, 1.6], inset = [0, 0], py = .3) {   // py = 鏡頭轉軸移到的高度（null = 不移，高樓用）
+  // area = [x0,z0,x1,z1]、外框點 [[x,z]…]（乘上 hs 這些高度）或立體的點 [[x,y,z]…]（三層樓）；inset = 上下被浮動列蓋住的像素
   const dir = viewDir(az, el), right = new THREE.Vector3(Math.cos(az), 0, -Math.sin(az)), up = new THREE.Vector3().crossVectors(dir, right);
-  const pts = Array.isArray(area[0]) ? area : [[area[0], area[1]], [area[2], area[1]], [area[0], area[3]], [area[2], area[3]]];
-  const c = new THREE.Vector3(pts.reduce((s, p) => s + p[0], 0) / pts.length, 0, pts.reduce((s, p) => s + p[1], 0) / pts.length); let a = [1e9, -1e9, 1e9, -1e9];
-  for (const [x, z] of pts) for (const hgt of hs) {
-    const v = new THREE.Vector3(x, hgt, z).sub(c), px = v.dot(right), py = v.dot(up);
+  const pts = (Array.isArray(area[0]) ? area : [[area[0], area[1]], [area[2], area[1]], [area[0], area[3]], [area[2], area[3]]])
+    .flatMap(p => p.length === 3 ? [p] : hs.map(h => [p[0], h, p[1]]));
+  const c = new THREE.Vector3(pts.reduce((s, p) => s + p[0], 0) / pts.length, 0, pts.reduce((s, p) => s + p[2], 0) / pts.length); let a = [1e9, -1e9, 1e9, -1e9];
+  for (const [x, y, z] of pts) {
+    const v = new THREE.Vector3(x, y, z).sub(c), px = v.dot(right), py = v.dot(up);
     a = [Math.min(a[0], px), Math.max(a[1], px), Math.min(a[2], py), Math.max(a[3], py)];
   }
   const t = c.addScaledVector(right, (a[0] + a[1]) / 2).addScaledVector(up, (a[2] + a[3]) / 2);
@@ -141,13 +156,22 @@ function frameBox(area, az, el, pad = 1, hs = [0, 1.6], inset = [0, 0], py = .3)
 const overlays = () => { const b = box.getBoundingClientRect(), i = info.getBoundingClientRect(), l = legend.getBoundingClientRect();
   return [i.height ? Math.max(0, i.bottom - b.top) + 4 : 0, l.height ? Math.max(0, b.bottom - l.top) + 4 : 0]; };
 const viewOf = () => { const v = T.view; return { az: viewAz != null ? viewAz : (aspect < 1 ? 0 : v.az), el: aspect < 1 ? (v.elP != null ? v.elP : Math.max(v.el, .9)) : v.el }; };
+let fitInset = '';   // 上一次 fit 時資訊列與圖例佔的高度（圖例換行變高時重新 fit）
 function fit(animate = false) {   // the whole scene in view; animate = fly there (重設視角, 回到全景)
-  lastPortrait = aspect < 1;
+  lastPortrait = aspect < 1; fitInset = overlays().join();
   const v = viewOf(), f = frameBox(floor.env.outline || floor.bounds, v.az, v.el, 1.02, floor.env.hs || T.view.hs || [0, 2], overlays(), floor.env.tall ? null : .3);
   controls.minZoom = f.zoom * .6;
   if (animate) flyTo(f.t, f.az, f.el, f.zoom);
   else { fly = null; setCam(f.t, f.az, f.el, f.zoom); }
-  userMoved = false;
+  userMoved = false; placeTags(f);
+}
+// 樓層牌：全景時畫面左邊放得下，就掛在大樓西側外面；放不下（畫面比較窄）就改貼在大樓裡面的西端
+function placeTags(f) {
+  if (!floor || !floor.tags || !floor.tags.length) return;
+  const right = new THREE.Vector3(Math.cos(f.az), 0, -Math.sin(f.az)), ppm = f.zoom * Math.max(1, box.clientHeight) / VIEW_H, k = aspect < 1 ? .4 : .48;
+  for (const s of floor.tags) { const L = s.userData.label; if (L.xIn == null) continue;
+    const out = box.clientWidth / 2 + new THREE.Vector3(L.x, L.y, L.z).sub(f.t).dot(right) * ppm - s.userData.px[0] * k >= 8;
+    s.position.set(out ? L.x : L.xIn, out ? L.y : L.yIn ?? L.y, out ? L.z : L.zIn ?? L.z); s.center.x = out ? (L.ax ?? 1) : (L.axIn ?? 0); }
 }
 function setCam(t, az, el, zoom) {
   controls.target.copy(t); camera.position.copy(t).addScaledVector(viewDir(az, el), CAM_D);
@@ -196,7 +220,7 @@ function cutaway() {
   if (!floor || !floor.walls.length) return;
   const { az } = camAngles(), k = Math.round(az * 30); if (k === cutSig) return; cutSig = k;
   const vx = Math.sin(az), vz = Math.cos(az);
-  for (const w of floor.walls) w.obj.scale.y = w.base * (w.nx * vx + w.nz * vz > .3 ? CUT : 1);
+  for (const w of floor.walls) w.obj.scale.y = w.base * (w.nx * vx + w.nz * vz > (w.cut != null ? w.cut : .3) ? CUT : 1);   // cut：鏡頭偏多少就壓低（預設 0.3）
 }
 
 // ---------- screens ----------
@@ -240,7 +264,7 @@ function drawScreen(scr, ag, t) {
   }
   // screensaver: a turning wind turbine, the clock and where the agent went
   scr.sig = 's';
-  const away = ag.mode === 'meet' ? '開會中' : ag.mode === 'rest' ? '休息中' : ag.mode === 'patrol' ? '巡檢中' : ag.mode === 'present' ? '報告中' : ag.mode === 'record' ? '錄製中' : ag.mode === 'call' ? '通話中' : ag.mode === 'idle' ? '閒置' : '離開座位';
+  const away = ag.mode === 'meet' ? '開會中' : ag.mode === 'rest' ? '休息中' : ag.mode === 'patrol' ? '巡檢中' : ag.mode === 'present' ? '報告中' : ag.mode === 'record' ? '錄製中' : ag.mode === 'call' ? '通話中' : ag.mode === 'train' ? '培訓中' : ag.mode === 'idle' ? '閒置' : '離開座位';
   const grd = x.createLinearGradient(0, 0, 0, 216); grd.addColorStop(0, U.saver1); grd.addColorStop(1, U.saver2); x.fillStyle = grd; x.fillRect(0, 0, 384, 216);
   const cx = 270 + Math.sin(t * .2 + ag.phase) * 30, cy = 92;
   x.strokeStyle = 'rgba(255,255,255,.75)'; x.lineWidth = 4; x.beginPath(); x.moveTo(cx, cy); x.lineTo(cx, 214); x.stroke();
@@ -252,7 +276,7 @@ function drawScreen(scr, ag, t) {
   const now = new Date(); x.fillText(now.toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false }), 14, 74);
   x.fillStyle = U.saverInk2; x.font = `700 18px ${F}`; x.fillText(away, 14, 120);
   x.font = `400 15px ${F}`; x.fillStyle = U.saverInk3;
-  const line = ag.mode === 'meet' && g.meetMsg ? g.meetMsg.meetingTitle : ag.mode === 'rest' && ag.activity ? ag.activity : actOf(g).topic;
+  const line = ag.mode === 'meet' && g.meetMsg ? g.meetMsg.meetingTitle : ag.mode === 'train' && g.trainWhat ? g.trainWhat : ag.mode === 'rest' && ag.activity ? ag.activity : actOf(g).topic;
   wrapText(x, line, 210, 2).forEach((l, i) => x.fillText(l, 14, 150 + i * 20));
   scr.tex.needsUpdate = true;
 }
@@ -435,28 +459,46 @@ const meetKeyOf = g => g.meetMsg ? meetRoomOf(g.meetMsg.meeting_id).id : '';
 
 function clearFloor() {
   if (!floor) return;
-  scene.remove(floor.env.group); floor.env.group.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+  scene.remove(floor.env.group);
+  floor.env.group.traverse(o => { if (o.geometry) o.geometry.dispose(); for (const m of o.material ? [].concat(o.material) : []) { if (m.map) m.map.dispose(); if (m.alphaMap) m.alphaMap.dispose(); m.dispose(); } });
   nav.levels.clear(); floor = null;
 }
-// Build the scene for `n` agents (the office grows its desks with the head count).
-function buildFloor(n) {
+// 場景要知道的人員組成（三層樓依 TEAM 分辦公室；人資、其他 AI 有自己的房間）
+const peopleOf = g => ({ key: g.key, team: g.teamKey, label: g.team ? g.team.label : g.teamKey, ext: !!g.ext, hr: !!g.isHr, color: colorOf(g) });
+// Build the scene for these agents (the office grows its desks with the head count).
+function buildFloor(groups) {
   clearFloor();
-  const env = SCENES[T.scene]({ count: n, P: T.palette || {}, portrait: aspect < 1 });
+  const env = SCENES[T.scene]({ count: groups.length, P: T.palette || {}, portrait: aspect < 1, people: groups.map(peopleOf), teamOrder: TEAM_ORDER, night: !!T.night, brand: CFG.building || '' });
   scene.add(env.group);
-  const toA = (s, id, type, use) => ({ id, type, use, position: [s.x, -s.z, 0], yaw_deg: (s.rot || 0) * 180 / Math.PI, lift: s.y || 0, fy: s.fy || 0, g: s.g, deco: s.deco });
+  const toA = (s, id, type, use) => ({ id, type, use, position: [s.x, -s.z, 0], yaw_deg: (s.rot || 0) * 180 / Math.PI, lift: s.y || 0, fy: s.fy || 0, g: s.g, deco: s.deco, desk: !!s.desk, room: s.room });
   floor = { env, rooms: [], screens: new Map(), bounds: env.bounds, walls: env.walls.map(w => ({ ...w, base: w.obj.scale.y })), portrait: aspect < 1 };
-  for (const r of env.rooms) floor.rooms.push({ id: r.id, kind: r.kind, label: r.label, cap: r.cap, area: r.area, ys: r.ys,
+  for (const r of env.rooms) floor.rooms.push({ id: r.id, kind: r.kind, label: r.label, cap: r.cap, area: r.area, ys: r.ys, who: r.who || null,
     anchors: { seats: r.seats.map((s, i) => toA(s, r.id + ':seat' + i, 'SEAT')), door: toA(r.door, r.id + ':door', 'STAND') } });
-  floor.office = floor.rooms.find(r => r.kind === 'office');
+  floor.office = floor.rooms.find(r => r.kind === 'office') || floor.rooms[0];
+  // 辦公桌：場景有標 desk 的座位（三層樓分好幾間辦公室，人資的座位在培訓教室），否則是辦公室的座位
+  floor.desks = (env.desks || []).some(s => s.desk) ? floor.rooms.flatMap(r => r.anchors.seats.filter(s => s.desk)) : floor.office.anchors.seats;
   floor.meets = floor.rooms.filter(r => r.kind === 'meet').sort((a, b) => b.cap - a.cap); floor.meeting = floor.meets[0];
   floor.rest = env.rest.map((s, i) => toA(s, 'rest' + i, s.sit ? 'SEAT' : 'STAND', s.use));
   floor.stands = env.stands.map((s, i) => toA(s, 'stand' + i, 'STAND'));
   floor.patrol = env.patrol.map((s, i) => toA(s, 'patrol' + i, 'STAND'));
+  floor.train = (env.train || []).map((s, i) => toA(s, 'train' + i, 'SEAT'));   // 培訓教室的座位
+  floor.entry = env.entry ? toA(env.entry, 'entry', 'STAND') : null;            // 新來的人從大門走進來
   // walkable cells: inside the scene, minus furniture and walls; one set per storey
   const [x0, z0, x1, z1] = env.bounds;
   for (const L of env.levels || [{ y: 0, walk: env.walk, blocks: env.blocks }]) { navCells(x0, z0, x1, z1, true, L.walk, L.y); for (const [a, b, c, d] of L.blocks) navCells(a, b, c, d, false, null, L.y); }
   floor.elev = env.elevator ? { ...env.elevator, y: 0, goal: 0, dir: 0, state: 'idle', t: 0, riders: [], waiting: [] } : null;
-  for (const s of floor.office.anchors.seats) addScreen(s);
+  for (const s of floor.desks) addScreen(s);
+  // 牆上的小螢幕（三層樓：培訓教室顯示手冊與已讀、會議室顯示這間的會議）
+  floor.boards = (env.boards || []).map(b => {
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 288;
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(b.w, b.h), new THREE.MeshBasicMaterial({ map: tex }));
+    mesh.position.set(b.x, b.y, b.z); mesh.rotation.y = b.rot || 0; mesh.userData.board = b.id; env.group.add(mesh);
+    return { ...b, mesh, cv, ctx: cv.getContext('2d'), tex, sig: '' };
+  });
+  floor.todo = env.todo ? todoStack(env.todo) : null;
+  // 樓層牌（固定像素大小，全景也看得清楚）：場景的 floors[].label {x, y, z, text, ax}
+  floor.tags = (env.floors || []).filter(f => f.label).map(({ label: l }) => { const s = tagSprite(l.text, l.ax ?? .5); s.position.set(l.x, l.y, l.z); s.userData.label = l; env.group.add(s); return s; });
   // the big screen
   const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 576;
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
@@ -469,6 +511,81 @@ function buildFloor(n) {
   Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 80 }); sun.shadow.camera.updateProjectionMatrix();
   cutSig = null; fit();
 }
+function tagSprite(text, ax = .5) {   // 深色的樓層牌；ax = 錨點在牌子的哪裡（1 = 右端，掛在大樓西側）
+  const cv = document.createElement('canvas'), x = cv.getContext('2d'); x.font = `800 30px ${F}`; const w = Math.ceil(x.measureText(text).width) + 36; cv.width = w; cv.height = 52;
+  x.fillStyle = 'rgba(28,36,46,.9)'; x.beginPath(); x.roundRect(0, 0, w, 52, 12); x.fill(); x.fillStyle = '#ffffff'; x.font = `800 30px ${F}`; x.textBaseline = 'middle'; x.fillText(text, 18, 28);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })); s.renderOrder = 8; s.center.set(ax, .5); s.userData.px = [w, 52]; return s;
+}
+// 老師桌上的文件夾：一份＝一件老師待辦（最多疊 12 份），上面一個固定大小的牌子「老師待辦 N」；點了打開老師待辦
+function todoStack(p) {
+  const g = new THREE.Group(); g.position.set(p.x, p.y, p.z); g.userData.todo = 1; floor.env.group.add(g);
+  const cols = ['#e0a43a', '#d9694f', '#2a9db5', '#5b6bbd'], geo = new THREE.BoxGeometry(.3, .026, .23), folders = [];
+  for (let i = 0; i < 12; i++) { const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: cols[i % 4], roughness: .75 }));
+    m.position.set(Math.sin(i * 2.3) * .016, .013 + i * .028, Math.cos(i * 1.7) * .012); m.rotation.y = Math.sin(i * 1.3) * .14; m.castShadow = true; m.visible = false; g.add(m); folders.push(m); }
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(.6, .55, .5), new THREE.MeshBasicMaterial({ visible: false })); hit.position.y = .22; g.add(hit);   // 好點一點
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })); spr.renderOrder = 9; spr.center.set(.5, 0); spr.userData.todo = 1;
+  spr.position.set(p.x, p.y + .55, p.z); floor.env.group.add(spr);
+  return { g, folders, spr, ctx: cv.getContext('2d'), tex, sig: '' };
+}
+function todoDesk() {
+  const s = floor && floor.todo; if (!s) return;
+  const n = lastTodo ? lastTodo.n || 0 : 0, sig = n + '|' + themeName; if (sig === s.sig) return; s.sig = sig;
+  s.folders.forEach((f, i) => { f.visible = i < Math.min(12, n); });
+  const x = s.ctx; x.clearRect(0, 0, 256, 64); x.fillStyle = n ? U.warn : 'rgba(84,94,106,.82)'; x.beginPath(); x.roundRect(6, 6, 244, 52, 26); x.fill();
+  x.fillStyle = '#ffffff'; x.font = `800 27px ${F}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(n ? `老師待辦 ${n}` : '老師待辦：沒有', 128, 33); x.textAlign = 'left';
+  s.tex.needsUpdate = true;
+}
+// 培訓教室的螢幕：每份手冊目前的版本、等核准的新版、讀過的人數、公告、正在培訓的人（資料是 app.js 的 hrBoard）
+function drawTrainBoard(b) {
+  const hr = lastHr, live = [...agents.values()].filter(ag => ag.mode === 'train').map(ag => nickOf(ag.group)).sort();
+  const sig = JSON.stringify([hr, live, themeName]); if (sig === b.sig) return; b.sig = sig;
+  const x = b.ctx, W = 512; x.textBaseline = 'middle'; x.textAlign = 'left';
+  x.fillStyle = U.paper; x.fillRect(0, 0, W, 288);
+  x.fillStyle = U.brandDark; x.fillRect(0, 0, W, 46);
+  x.fillStyle = U.onBrand; x.font = `800 22px ${F}`; x.fillText('人資・培訓教室', 16, 24);
+  if (hr) { x.font = `500 15px ${F}`; x.textAlign = 'right'; x.fillText('人資：' + hr.hr, W - 16, 24); x.textAlign = 'left'; }
+  if (!hr) { x.fillStyle = U.mute; x.font = `500 19px ${F}`; x.fillText('手冊與已讀：輸入讀取密碼後顯示', 16, 100); b.tex.needsUpdate = true; return; }
+  hr.docs.slice(0, 4).forEach((d, i) => { const y = 72 + i * 33;
+    x.fillStyle = U.ink; x.font = `700 17px ${F}`; x.fillText(wrapText(x, d.title, 206, 1)[0] || '', 16, y);
+    x.font = `700 14px ${F}`; x.fillStyle = d.v ? U.ok : U.mute; x.fillText(d.v ? 'v' + d.v : '尚無', 232, y);
+    if (d.pending) { x.fillStyle = U.warn; x.fillText(`v${d.pending} 待核准`, 272, y); }
+    if (d.required && d.v) { const bx = 372, bw = 76, k = hr.of ? Math.min(1, d.read / hr.of) : 0;
+      x.fillStyle = U.line; x.fillRect(bx, y - 4, bw, 8); x.fillStyle = U.ok; x.fillRect(bx, y - 4, bw * k, 8);
+      x.fillStyle = U.ink2; x.font = `500 13px ${F}`; x.textAlign = 'right'; x.fillText(`${d.read}/${hr.of}`, W - 14, y); x.textAlign = 'left'; } });
+  x.fillStyle = U.line; x.fillRect(16, 204, W - 32, 2); x.font = `500 15px ${F}`;
+  [hr.ann ? ['公告：' + hr.ann, U.warn] : null, [live.length ? '正在培訓：' + live.join('、') : '目前沒有人在培訓', live.length ? U.accent : U.mute],
+    hr.props ? [`等整併的修訂提議 ${hr.props} 則`, U.ink2] : null].filter(Boolean).slice(0, 3).forEach(([t, c], i) => { x.fillStyle = c; x.fillText(wrapText(x, t, W - 32, 1)[0] || '', 16, 226 + i * 24); });
+  b.tex.needsUpdate = true;
+}
+// 會議室牆上的螢幕：這間正在開的會（標題、主持、最新一則發言），沒有會議就顯示「空閒」與時間
+function drawMeetBoard(b) {
+  const r = floor.rooms.find(x => x.id === b.room), q = r && r.meetingId ? lastMeetings.find(m => m.id === r.meetingId) : null, clock = hhmm(Date.now());
+  const sig = JSON.stringify(q ? [q.id, q.title, q.msgs.length, themeName] : ['idle', clock, r && r.cap, themeName]); if (sig === b.sig) return; b.sig = sig;
+  const x = b.ctx, W = 512; x.textBaseline = 'middle'; x.textAlign = 'left';
+  if (!q) {
+    x.fillStyle = U.dBg; x.fillRect(0, 0, W, 288);
+    x.fillStyle = U.dInk; x.font = `800 26px ${F}`; x.fillText(r ? r.label : '會議室', 26, 46);
+    x.fillStyle = U.ok; x.font = `700 20px ${F}`; x.fillText('● 空閒', 26, 86);
+    x.fillStyle = U.dInk; x.font = `800 72px ${F}`; x.fillText(clock, 24, 170);
+    x.fillStyle = U.dMute; x.font = `500 16px ${F}`; x.fillText(`可坐 ${r ? r.cap : '—'} 人 · 會議依人數分到坐得下的最小房間`, 26, 244);
+    b.tex.needsUpdate = true; return;
+  }
+  const ag = q.agenda || {}, last = q.msgs[q.msgs.length - 1];
+  x.fillStyle = U.paper; x.fillRect(0, 0, W, 288);
+  x.fillStyle = U.warn; x.beginPath(); x.roundRect(16, 14, 86, 34, 17); x.fill();
+  x.fillStyle = U.onBrand; x.font = `800 18px ${F}`; x.fillText('會議中', 29, 32);
+  x.fillStyle = U.ink; x.font = `800 22px ${F}`; x.fillText(wrapText(x, q.title, W - 132, 1)[0] || '', 114, 32);
+  x.fillStyle = U.mute; x.font = `500 15px ${F}`; x.fillText(`主持 ${ag.host ? partyName(ag.host) : '—'} · 與會 ${(ag.attendees || []).length} 人 · 發言 ${q.msgs.length} 則`, 16, 72);
+  x.fillStyle = U.line; x.fillRect(16, 92, W - 32, 2);
+  if (last) { x.fillStyle = last.from && last.from.team === 'HUMAN' ? U.warn : U.accent; x.font = `800 18px ${F}`; x.fillText(last.from ? partyName(last.from) : '—', 16, 118);
+    x.fillStyle = U.ink; x.font = `400 17px ${F}`; wrapText(x, last.content, W - 32, 5).forEach((l, i) => x.fillText(l, 16, 148 + i * 26)); }
+  else { x.fillStyle = U.mute; x.font = `500 18px ${F}`; x.fillText('等待與會代理人發言…', 16, 122);
+    (ag.agenda || []).slice(0, 4).forEach((a, i) => { x.fillStyle = U.ink; x.font = `500 16px ${F}`; x.fillText(wrapText(x, `${i + 1}. ${a}`, W - 40, 1)[0] || '', 24, 158 + i * 28); }); }
+  b.tex.needsUpdate = true;
+}
+function drawBoards() { if (floor && floor.boards) for (const b of floor.boards) (b.kind === 'train' ? drawTrainBoard : drawMeetBoard)(b); }
 
 const SKIN = 0xf0c8a4, PANTS = 0x2d3640;
 const EYES = 0x1b1d26, BROWS = 0x3a2a22, MOUTH = 0x8a3b36, SHOES = 0x1d2127;
@@ -644,8 +761,18 @@ function colorOf(g) { const m = /var\((--[\w-]+)\)/.exec(g.team ? g.team.hue : '
 function release(key) { for (const [id, k] of held) if (k === key) held.delete(id); }
 function claim(key, list) { for (const a of list) { const h = held.get(a.id); if (!h || h === key) { held.set(a.id, key); return a; } } return null; }
 // Seats: teammates side by side (TEAM order from config, then the rest), a new desk group when a team would be split
+const homeOf = new Map();    // key -> 他那一間（三層樓：座位不夠時站在自己那間）
 function planSeats(groups) {
-  deskOf.clear(); const seats = floor.office.anchors.seats, gs = floor.env.groupSize || 6;
+  deskOf.clear(); homeOf.clear();
+  if (floor.rooms.some(r => r.who)) {   // 三層樓：依房間坐（人資 → 培訓教室的人資座位、其他 AI → 夥伴辦公室、有自己辦公室的 TEAM → 那間、其他人 → 專案室），同一間依暱稱排
+    const roomOf = g => floor.rooms.find(r => r.who && (g.isHr ? r.who.hr : g.ext ? r.who.ext : (r.who.teams || []).includes(g.teamKey)))
+      || floor.rooms.find(r => r.who && r.who.rest) || floor.office;
+    const by = new Map(); for (const g of groups) { const r = roomOf(g); homeOf.set(g.key, r); if (!by.has(r)) by.set(r, []); by.get(r).push(g); }
+    for (const [r, list] of by) { const seats = r.anchors.seats.filter(s => s.desk);
+      list.sort((a, b) => nickOf(a).localeCompare(nickOf(b), 'zh-Hant')).forEach((g, i) => { if (seats[i]) deskOf.set(g.key, seats[i]); }); }
+    return;
+  }
+  const seats = floor.office.anchors.seats, gs = floor.env.groupSize || 6;
   const rank = k => { const i = TEAM_ORDER.indexOf(k); return i < 0 ? TEAM_ORDER.length : i; };
   const teams = new Map(); for (const g of [...groups].sort((a, b) => rank(a.teamKey) - rank(b.teamKey) || a.teamKey.localeCompare(b.teamKey) || nickOf(a).localeCompare(nickOf(b)))) {
     if (!teams.has(g.teamKey)) teams.set(g.teamKey, []); teams.get(g.teamKey).push(g); }
@@ -660,8 +787,8 @@ function planSeats(groups) {
     for (const g of list) { if (idx < seats.length) deskOf.set(g.key, seats[idx++]); }
   }
 }
-function deskFor(ag) {
-  if (!deskOf.has(ag.key)) deskOf.set(ag.key, jitter(floor.office.anchors.seats[0], ag.key, 1.2));
+function deskFor(ag) {   // 沒有座位（人比座位多）就站在自己那間的桌子旁邊
+  if (!deskOf.has(ag.key)) { const r = homeOf.get(ag.key) || floor.office; deskOf.set(ag.key, jitter(r.anchors.seats.find(s => s.desk) || r.anchors.seats[0] || r.anchors.door, ag.key, 1.2)); }
   return deskOf.get(ag.key);
 }
 function jitter(a, key, r = .45) {
@@ -670,15 +797,21 @@ function jitter(a, key, r = .45) {
   const [sx, sz] = snap(a.position[0] + Math.cos(ang) * r, -(a.position[1] + Math.sin(ang) * r), a.fy);
   return { ...a, id: a.id + '~', position: [sx, -sz, 0], shared: true };
 }
+// 休息去處：打亂順序；多層的場景大約三分之二的時候先挑同一層的（三層樓很寬，換樓層要走很遠、坐電梯）
+function restSpots(ag) {
+  const pool = [...floor.rest].sort(() => Math.random() - .5), fy = ag.fy || 0, same = s => Math.abs((s.fy || 0) - fy) < .5;
+  return Math.random() < .65 ? [...pool.filter(same), ...pool.filter(s => !same(s))] : pool;
+}
 function targetFor(ag) {
   const k = ag.key; release(k);
   switch (ag.mode) {
     case 'meet': { const mr = meetRoomOf(ag.group.meetMsg && ag.group.meetMsg.meeting_id).anchors; return claim(k, mr.seats) || jitter(mr.door, k, .8); }
     case 'present': return claim(k, floor.stands) || deskFor(ag);   // 在大螢幕前報告
+    case 'train': return ag.group.isHr ? deskFor(ag) : claim(k, floor.train) || deskFor(ag);   // 到培訓教室讀手冊（人資本來就坐在培訓教室；沒有培訓教室的場景在座位上讀）
     case 'patrol': return jitter(floor.patrol[ag.step++ % floor.patrol.length], k + ag.step, .35);
     case 'rest': {   // rests at the desk; now and then goes out (steps, benches, flowers, under a tree…), then back
       if (ag.restPhase === 'desk' && Math.random() < .55) {
-        const spot = claim(k, [...floor.rest].sort(() => Math.random() - .5));
+        const spot = claim(k, restSpots(ag));
         if (spot) { ag.restPhase = 'out'; ag.activity = spot.use || '休息'; return spot; }
       }
       ag.restPhase = 'desk'; ag.activity = ''; return deskFor(ag);
@@ -725,16 +858,18 @@ function planFor(ag, kind) {
   switch (kind) {
     case 'wave': return [{ anim: 'wave', hold: 3.5, say: '嗨！' }];
     case 'stretch': return [{ anim: 'stretch', hold: 3, say: '伸個懶腰～' }];
-    case 'rest': { const spot = claim(k, [...floor.rest].sort(() => Math.random() - .5)) || jitter(floor.rest[0], k, .8);
+    case 'rest': { const spot = claim(k, restSpots(ag)) || jitter(floor.rest[0], k, .8);
       return [{ to: spot, anim: spot.type === 'SEAT' ? 'relax' : 'patrol', hold: 20, say: spot.use || '休息一下' }]; }
     case 'meet': return [{ to: claim(k, floor.meeting.anchors.seats) || jitter(floor.meeting.anchors.door, k, .8), anim: 'meet', hold: 25, say: '來開會' }];
     case 'screen': return [{ to: claim(k, floor.stands) || jitter(floor.stands[0], k, .5), anim: 'present', hold: 15, say: '我來報告一下' }];
     case 'patrol': return [...floor.patrol, floor.office.anchors.door].map((a, i) => ({ to: jitter(a, k + i, .35), anim: 'patrol', hold: 1.8 }));
     case 'desk': return [{ to: deskFor(ag), anim: 'work', hold: 40, say: '回來工作' }];
     case 'call': return [{ to: deskFor(ag), anim: 'call', hold: 20, say: '視訊通話中' }];
+    case 'train': return [{ to: claim(k, floor.train) || deskFor(ag), anim: 'train', hold: 25, say: '來讀手冊' }];
   }
   return [];
 }
+ACT_NAME.train = '去培訓教室';
 function command(key, kind) {
   const ag = agents.get(key); if (!ag || !floor) return;
   const steps = planFor(ag, kind); if (!steps.length) return;
@@ -761,7 +896,7 @@ function upsert(g, i) {
     ag = { key: g.key, group: g, p, label, bubble, mode, step: i, path: [], walking: false, wait: Infinity, phase: Math.random() * 6, seated: false, ov: null, fy: 0, gy: 0, ride: null, carry: false, docUntil: 0 };
     scene.add(p.g); scene.add(label.spr); scene.add(bubble.spr); agents.set(g.key, ag);
     if (firstPlacement) placeAt(ag, targetFor(ag));
-    else { const da = floor.office.anchors.door, d = B2T(da.position); ag.fy = da.fy || 0; ag.gy = groundAt(d.x, d.z, ag.fy); p.g.position.set(d.x, ag.gy, d.z); goTo(ag, targetFor(ag)); }
+    else { const da = floor.entry || floor.office.anchors.door, d = B2T(da.position); ag.fy = da.fy || 0; ag.gy = groundAt(d.x, d.z, ag.fy); p.g.position.set(d.x, ag.gy, d.z); goTo(ag, targetFor(ag)); }   // 新來的人從大門（或辦公室門口）走進來
   } else { ag.group = g;
     if (ag.mode !== mode || (mode === 'meet' && meetKeyOf(g) !== ag.meetKey)) { ag.mode = mode; if (!ag.ov) goTo(ag, targetFor(ag)); } }   // a viewer action finishes first
   ag.meetKey = meetKeyOf(g);
@@ -769,7 +904,7 @@ function upsert(g, i) {
   if (!(g.look && g.look.shirt)) ag.p.mats[0].color.set(color);
   ag.p.ring.material.color.set(color);
   setFaded(ag.p, mode === 'idle' && !ag.ov); ag.p.cup.visible = mode === 'rest';
-  const topic = mode === 'meet' && g.meetMsg ? '說：' + g.meetMsg.content : mode === 'rest' && ag.activity ? ag.activity : actOf(g).topic;
+  const topic = mode === 'meet' && g.meetMsg ? '說：' + g.meetMsg.content : mode === 'train' && g.trainWhat ? g.trainWhat : mode === 'rest' && ag.activity ? ag.activity : actOf(g).topic;
   ag.label.set({ team: g.team ? g.team.label : '—', teamColor: color, name: nickOf(g), state: STATES[mode].label,
     stateColor: css(STATES[mode].tok) || '#ccc', topic, faded: mode === 'idle' });
   const desk = deskFor(ag), scr = floor.screens.get(desk.id); if (scr) scr.agent = ag;
@@ -778,13 +913,16 @@ function relabelAll() { if (floor || lastGroups.length) update(lastGroups, lastO
 
 function update(groups, opts = {}) {
   lastGroups = groups; lastOpts = { fresh: opts.fresh || new Set(), active: opts.active !== false, handoffs: opts.handoffs || lastOpts.handoffs }; lastMeetings = opts.meetings || lastMeetings; lastProjects = opts.projects || lastProjects; lastTodo = opts.todo || lastTodo;
-  const sig = JSON.stringify([groups.length, themeName, SCENES[T.scene].portrait ? aspect < 1 : 0]);
+  if (opts.hr !== undefined) lastHr = opts.hr;
+  // 場景依人數建；三層樓依 TEAM 分辦公室，所以人員組成（誰是人資、其他 AI、各 TEAM 幾人）改變也要重建
+  const who = SCENES[T.scene].byTeam ? groups.map(g => g.isHr ? '*hr' : g.ext ? '*ext' : g.teamKey).sort().join() : groups.length;
+  const sig = JSON.stringify([who, themeName, SCENES[T.scene].portrait ? aspect < 1 : 0]);
   if (sig !== layoutSig || !floor) {
     layoutSig = sig;
     for (const ag of agents.values()) { scene.remove(ag.p.g); scene.remove(ag.label.spr); scene.remove(ag.bubble.spr); }
     closeMenu();
     agents.clear(); deskOf.clear(); held.clear(); firstPlacement = true;
-    buildFloor(groups.length);
+    buildFloor(groups);
   }
   const plan = [...deskOf.entries()].map(([k, a]) => k + a.id).join() ;
   planSeats(groups);
@@ -796,8 +934,8 @@ function update(groups, opts = {}) {
   groups.forEach((g, i) => upsert(g, i));
   for (const scr of floor.screens.values()) if (!scr.agent && scr.sig !== 'off') drawOff(scr);
   if (groups.length) firstPlacement = false;
-  decorate(); queueHandoffs(lastOpts.handoffs);
-  if (floor.big) floor.big.sig = ''; drawBig(); renderLegend();
+  decorate(); todoDesk(); queueHandoffs(lastOpts.handoffs);
+  if (floor.big) floor.big.sig = ''; drawBig(); drawBoards(); renderLegend();
 }
 // Seat decorations follow who sits there: chair / back panel in the TEAM colour, an「空位」sign on empty cells, the lamp on while working.
 const mixHex = (a, b, k) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), k).getHexString();
@@ -805,7 +943,7 @@ const LIT = new Set(['work', 'call', 'record']);
 function decorate() {
   if (!floor) return;
   const who = new Map(); for (const [k, a] of deskOf) { const ag = agents.get(k); if (ag) who.set(a.id, ag); }
-  for (const s of floor.office.anchors.seats) {
+  for (const s of floor.desks) {
     const d = s.deco; if (!d) continue; const ag = who.get(s.id), col = ag && colorOf(ag.group), on = !!ag && LIT.has(ag.mode);
     for (const [m, k, base] of d.tint || []) m.color.set(col ? mixHex(col, '#ffffff', k) : base);
     if (d.empty) d.empty.visible = !ag;
@@ -832,10 +970,18 @@ function renderLegend() {
   lt.onclick = () => { LITE = !LITE; slowHint = false; try { localStorage.setItem('cloudlog.lite', LITE ? '1' : '0'); } catch {}
     renderer.setPixelRatio(pixelRatio()); renderer.shadowMap.enabled = !LITE; floor && floor.env.group.traverse(o => { if (o.material) o.material.needsUpdate = true; }); resize(); renderLegend(); };
   legend.append(lt);
-  if (THEME_NAMES.length > 1) { const tb = document.createElement('button'); tb.type = 'button'; tb.textContent = '風格：' + (T.label || themeName);
-    tb.title = '切換辦公室風格（只改外觀，會議、指令等功能不變）'; tb.onclick = () => setTheme(THEME_NAMES[(THEME_NAMES.indexOf(themeName) + 1) % THEME_NAMES.length]); legend.append(tb); }
-  if (floor) { const seats = floor.office.anchors.seats.length, caps = floor.meets.map(r => r.cap).join('／');
-    info.textContent = box.clientWidth < 560 ? `${T.label} · ${agents.size} 位代理人` : `${T.label}：辦公室（${seats} 席） ＋ 2 間會議室（${caps} 人） ＋ 大螢幕${floor.elev ? ' ＋ 電梯' : ''} · ${agents.size} 位代理人`; }
+  // 外觀：晨光、夜班輪流切換（舊的格子公寓、劇場式標 hidden，只能用網址 ?theme= 打開；打開時按一下回到第一個外觀）
+  if (THEME_LIST.length > 1 || (THEME_LIST.length && !THEME_LIST.includes(themeName))) { const tb = document.createElement('button'); tb.type = 'button'; tb.textContent = '外觀：' + (T.label || themeName);
+    tb.title = '切換辦公室外觀（只改外觀，會議、指令等功能不變）'; tb.onclick = () => setTheme(THEME_LIST[(THEME_LIST.indexOf(themeName) + 1) % THEME_LIST.length]); legend.append(tb); }
+  if (floor) { const caps = floor.meets.map(r => r.cap).join('／'), narrow = box.clientWidth < 560;
+    if (floor.env.title) {   // 三層樓
+      const offs = floor.rooms.filter(r => r.kind === 'office'), seats = offs.reduce((s, r) => s + r.anchors.seats.length, 0);
+      info.textContent = narrow ? `${floor.env.title}・${T.label} · ${agents.size} 位代理人`
+        : `${floor.env.title}（${T.label}）：${offs.length} 間辦公室（${seats} 席） ＋ ${floor.meets.length} 間會議室（${caps} 人） ＋ 培訓教室 ＋ 老師辦公室 · ${agents.size} 位代理人`;
+    } else { const seats = floor.office.anchors.seats.length;
+      info.textContent = narrow ? `${T.label} · ${agents.size} 位代理人` : `${T.label}：辦公室（${seats} 席） ＋ 2 間會議室（${caps} 人） ＋ 大螢幕${floor.elev ? ' ＋ 電梯' : ''} · ${agents.size} 位代理人`; }
+    if (!userMoved && !fly && overlays().join() !== fitInset) fit();   // 資訊列、圖例的高度變了（換行、多了按鈕）：重新把整棟放進畫面
+  }
 }
 
 // ---------- animation ----------
@@ -851,7 +997,9 @@ function animate(ag, dt, t) {
   if (ag.walking) {
     if (!ag.path.length) { arrive(ag, ag.target); }
     else {
-      const [tx, tz] = ag.path[0], pos = p.g.position, dx = tx - pos.x, dz = tz - pos.z, d = Math.hypot(dx, dz), sp = (ag.ov && ag.ov.kind === 'handoff' ? 1.9 : 1.3) * dt;   // 送交辦走快一點
+      // 送交辦走快一點；離目的地（或電梯口）還很遠時也加快（三層樓很寬，從一端走到電梯要很久）
+      const [tx, tz] = ag.path[0], pos = p.g.position, dx = tx - pos.x, dz = tz - pos.z, d = Math.hypot(dx, dz), end = ag.path.findLast(Array.isArray) || ag.path[0],
+        rem = Math.hypot(end[0] - pos.x, end[1] - pos.z), sp = (ag.ov && ag.ov.kind === 'handoff' ? 1.9 : 1.3) * (1 + Math.min(.5, Math.max(0, (rem - 6) / 20))) * dt;
       if (d <= sp) { pos.x = tx; pos.z = tz; ag.path.shift(); } else { pos.x += dx / d * sp; pos.z += dz / d * sp; }
       if (d > 1e-3) p.g.rotation.y = Math.atan2(-dx, -dz);
       const sw = Math.sin(t * 9 + ph), gy = groundAt(pos.x, pos.z, ag.fy); ag.gy += (gy - ag.gy) * Math.min(1, dt * 12);
@@ -882,6 +1030,8 @@ function animate(ag, dt, t) {
     case 'present': p.armR.rotation.x = 2.3 + Math.sin(t * 2 + ph) * .25; p.armR.rotation.z = .25; p.armL.rotation.x = .3 + Math.sin(t * 1.4 + ph) * .2; break;
     case 'patrol': p.head.rotation.y = Math.sin(t * 1.6 + ph) * .7; p.armL.rotation.z = -.15; p.armR.rotation.x = .5; break;
     case 'hand': p.armR.rotation.x = 1.45; p.armL.rotation.x = .25; p.head.rotation.x = .1; break;   // 把文件夾遞過去
+    case 'train': p.armL.rotation.x = 1.05 + Math.sin(t * 1.1 + ph) * .05; p.armR.rotation.x = 1.12 + Math.max(0, Math.sin(t * .8 + ph)) * .3;   // 讀手冊：低頭看筆電，偶爾捲一下
+      p.head.rotation.x = .28 + Math.sin(t * .6 + ph) * .05; p.head.rotation.y = Math.sin(t * .33 + ph) * .12; break;
     default: p.head.rotation.x = .35; p.armL.rotation.x = ag.seated ? .9 : 0; p.armR.rotation.x = ag.seated ? .9 : 0;
   }
   if (ag.wait !== Infinity) { ag.wait -= dt; if (ag.wait <= 0) { if (ag.ov) nextStep(ag); else goTo(ag, targetFor(ag)); } }
@@ -980,7 +1130,9 @@ renderer.setAnimationLoop(() => {
     if (nowMs - slow.t0 > 5000) { slow.shown = true; if (slow.n / ((nowMs - slow.t0) / 1000) < 22) { slowHint = true; renderLegend(); } } }
   const t = clock.elapsedTime;
   floor.env.tick(t);
-  if (t - (floor.scrT || 0) > (LITE ? 2 : .5)) { floor.scrT = t; for (const scr of floor.screens.values()) if (scr.agent) drawScreen(scr, scr.agent, t); drawBig(); }
+  if (t - (floor.scrT || 0) > (LITE ? 2 : .5)) { floor.scrT = t; for (const scr of floor.screens.values()) if (scr.agent) drawScreen(scr, scr.agent, t); drawBig(); drawBoards(); }
+  if (floor.todo) { const s = 62 * pxWorld(); floor.todo.spr.scale.set(s, s / 4, 1); floor.todo.spr.visible = showNames; }
+  for (const s of floor.tags) { const k = pxWorld() * (aspect < 1 ? .4 : .48); s.scale.set(s.userData.px[0] * k, s.userData.px[1] * k, 1); }   // k 和 placeTags() 的一樣
   for (const ag of agents.values()) {
     animate(ag, dt, t);
     const gp = ag.p.g.position;
@@ -1012,7 +1164,8 @@ function declutter(dt) {
   const placed = [], k = pxWorld() / Math.max(.2, Math.cos(camAngles().el));
   for (const L of list) {
     let y = L.y;
-    for (let i = 0; i < 8; i++) { const hit = placed.find(P => Math.abs(P.x - L.x) < (P.w + L.w) / 2 && y - P.y < L.h && P.y - y < P.h); if (!hit) break; y = hit.y - hit.h; }
+    // 往上推到擋住的那個名牌上面，多留 1 px：剛好貼齊時浮點誤差會讓同一個名牌一直被判定擋住，第三個名牌就卡在第二個後面
+    for (let i = 0; i < 8; i++) { const hit = placed.find(P => Math.abs(P.x - L.x) < (P.w + L.w) / 2 && y - P.y < L.h && P.y - y < P.h); if (!hit) break; y = hit.y - hit.h - 1; }
     placed.push({ ...L, y });
     const want = (L.y - y) * k, ag = L.ag; ag.labelDy = (ag.labelDy || 0) + (want - (ag.labelDy || 0)) * Math.min(1, dt * 6);
   }
@@ -1070,10 +1223,11 @@ function showMenu(title, sub, items, track, note = true, below = false) {
   const first = list.querySelector('button:not(:disabled)'); if (first) first.focus({ preventScroll: true });
 }
 const shortName = ag => nickOf(ag.group);
-function stateText(ag) { return ag.ov ? '指揮中：' + ag.ov.label : STATES[ag.mode].label + (ag.mode === 'rest' && ag.activity ? '・' + ag.activity : ''); }
+function stateText(ag) { return ag.ov ? '指揮中：' + ag.ov.label : STATES[ag.mode].label + (ag.mode === 'rest' && ag.activity ? '・' + ag.activity : ag.mode === 'train' && ag.group.trainWhat ? '・' + ag.group.trainWhat : ''); }
 function personMenu(ag) {
   const items = [{ label: '查看紀錄與指令', cls: 'pri', run: () => { if (window.cloudlogBridge) window.cloudlogBridge.open(ag.key); } }, { sep: '讓他做…' }];
   for (const [k, name] of ACTIONS) items.push({ label: name, run: () => command(ag.key, k) });
+  if (floor.train.length && !ag.group.isHr) items.splice(items.length - 1, 0, { label: ACT_NAME.train, run: () => command(ag.key, 'train') });   // 有培訓教室的場景
   const h = lastHand.find(q => (q.from === ag.key || q.to === ag.key) && agents.get(q.from) && agents.get(q.to));
   if (h) { const other = agents.get(h.from === ag.key ? h.to : h.from);
     items.push({ label: h.from === ag.key ? `重播：交辦給 ${shortName(other)}` : `重播：${shortName(other)} 送來的交辦`, run: () => deliver(agents.get(h.from), [h]) }); }
@@ -1115,7 +1269,7 @@ function focusRoom(r) {   // the whole room, seen from the current side
   const f = frameBox([x0 - .3, z0 - .3, x1 + .3, z1 + .3], az, el, 1.12, [ys[0], ys[ys.length - 1] + (tall ? 2.3 : 1.6)], overlays(), tall ? null : .3);
   flyTo(f.t, az, el, clampZoom(f.zoom));
 }
-const roomName = r => r.kind === 'office' ? '辦公室' : `${r.label}（${r.cap} 人）`;
+const roomName = r => r.kind === 'meet' ? `${r.label}（${r.cap} 人）` : r.kind === 'office' && !r.who ? '辦公室' : r.label || '辦公室';
 const inRoom = (r, v) => v.x >= r.area[0] && v.x <= r.area[2] && v.z >= r.area[1] && v.z <= r.area[3] && (!r.ys || (v.y > r.ys[0] - .4 && v.y < r.ys[r.ys.length - 1] + 2));
 const backItem = () => ({ label: '回到全景', cls: 'mut', run: () => fit(true) });
 function roomMenu(r) {
@@ -1124,10 +1278,32 @@ function roomMenu(r) {
   const items = here.map(ag => ({ label: shortName(ag) + '（' + stateText(ag) + '）', dot: colorOf(ag.group),
     run: () => { focusPoint(ag.p.g.position.clone().setY(1), 8); personMenu(ag); return true; } }));
   if (!here.length) items.push({ label: '目前沒有人', disabled: true, run: () => {} });
-  if (r.kind === 'meet' && r.meetingId) items.unshift({ label: '打開這場會議', cls: 'pri', run: () => { if (window.cloudlogBridge) window.cloudlogBridge.meetings(r.meetingId); } });
+  const br = window.cloudlogBridge;
+  if (r.kind === 'meet' && r.meetingId) items.unshift({ label: '打開這場會議', cls: 'pri', run: () => { if (br) br.meetings(r.meetingId); } });
+  if (r.kind === 'boss') items.unshift({ label: '打開老師待辦', cls: 'pri', run: () => { if (br && br.todo) br.todo(); } });   // 老師的桌上：文件夾＝待辦
+  if (r.kind === 'train') items.unshift({ label: '打開人資頁', cls: 'pri', run: () => { if (br && br.hr) br.hr(); } });
+  if (r.kind === 'lobby') items.unshift({ label: '看大螢幕', run: () => { screenMenu(floor.big.mesh); return true; } });
   items.push(backItem());
   const q = r.meetingId && lastMeetings.find(m => m.id === r.meetingId);
-  showMenu(roomName(r), q ? '會議中：' + q.title : here.length ? `${here.length} 位代理人在這裡` : '', items, () => new THREE.Vector3(r.area[2], 1, (r.area[1] + r.area[3]) / 2), false);
+  showMenu(roomName(r), q ? '會議中：' + q.title : here.length ? `${here.length} 位代理人在這裡` : '', items, () => new THREE.Vector3(r.area[2], (r.ys ? r.ys[0] : 0) + 1, (r.area[1] + r.area[3]) / 2), false);
+}
+// 牆上的小螢幕（培訓教室、會議室）：轉到正面，選單打開人資頁或這場會議
+function boardMenu(b) {
+  if (!b) return;
+  const f = focusFace(b.mesh, b.w, b.h), br = window.cloudlogBridge, items = [], narrow = aspect < 1;
+  const r = floor.rooms.find(x => x.id === b.room), q = b.kind === 'meet' && r && r.meetingId ? lastMeetings.find(m => m.id === r.meetingId) : null;
+  if (b.kind === 'train') items.push({ label: '打開人資頁', cls: 'pri', run: () => { if (br && br.hr) br.hr(); } });
+  else if (q) items.push({ label: '打開這場會議', cls: 'pri', run: () => { if (br) br.meetings(q.id); } });
+  else items.push({ label: '打開會議列表', run: () => { if (br) br.meetings('list'); } });
+  if (r) items.push({ label: '看整間' + (r.kind === 'train' ? '教室' : '會議室'), run: () => { roomMenu(r); return true; } });
+  items.push(backItem());
+  showMenu((r ? r.label : '會議室') + '的螢幕', b.kind === 'train' ? '手冊、已讀、公告' : q ? '會議中：' + q.title : '空閒', items,
+    () => narrow ? f.c.clone().setY(f.c.y - b.h / 2) : f.c.clone().addScaledVector(f.right, b.w / 2 + .15), false, narrow);
+}
+function todoMenu() {   // 老師桌上的文件夾
+  const s = floor.todo, n = lastTodo ? lastTodo.n || 0 : 0, br = window.cloudlogBridge, p = s.g.position.clone();
+  focusPoint(p, 5);
+  showMenu('老師的桌上', n ? `文件夾 ${n} 份＝老師待辦 ${n} 件` : '沒有待辦', [{ label: '打開老師待辦', cls: 'pri', run: () => { if (br && br.todo) br.todo(); } }, backItem()], () => p.clone().setY(p.y + .3), false);
 }
 const openPlan = () => { if (window.cloudlogBridge && window.cloudlogBridge.plan) window.cloudlogBridge.plan(); };
 // Big screen menu: turn pages, open the meeting, approve a conclusion that awaits the ruling (admin), open the plan.
@@ -1182,11 +1358,15 @@ renderer.domElement.addEventListener('pointerup', e => {
   const targets = [...agents.values()].flatMap(ag => [ag.p.g, ...(showNames ? [ag.label.spr] : [])]);
   targets.push(floor.big.mesh);
   for (const scr of floor.screens.values()) targets.push(...scr.holders);
+  for (const b of floor.boards) targets.push(b.mesh);
+  if (floor.todo) targets.push(floor.todo.g, ...(showNames ? [floor.todo.spr] : []));
   const hit = ray.intersectObjects(targets, true).find(h => h.object.visible);
   const tagged = k => { for (let o = hit && hit.object; o; o = o.parent) if (o.userData[k] != null) return o; return null; };
   if (hit) {
     let o;
     if (tagged('screen')) { screenMenu(floor.big.mesh); return; }
+    if ((o = tagged('board'))) { boardMenu(floor.boards.find(b => b.id === o.userData.board)); return; }
+    if (tagged('todo')) { todoMenu(); return; }
     o = tagged('key');
     const key = o ? o.userData.key : [...agents.values()].find(ag => ag.label.spr === hit.object)?.key;
     const ag = key && agents.get(key);
@@ -1195,7 +1375,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   }
   // nothing clickable under the pointer: fly to the room that was clicked
   let room = null, best = 1e9;   // the nearest floor under the pointer that belongs to a room (each storey is its own plane)
-  for (const rm of [...floor.meets, floor.office]) for (const y of rm.ys || [0]) {
+  for (const rm of floor.rooms) for (const y of rm.ys || [0]) {
     const pt = new THREE.Vector3(); FLOOR_PLANE.constant = -y;
     if (ray.ray.intersectPlane(FLOOR_PLANE, pt) && inRoom(rm, pt.setY(y + .1))) { const d = pt.distanceTo(ray.ray.origin); if (d < best) { best = d; room = rm; } }
   }
@@ -1206,6 +1386,6 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && menu.el) closeMenu(
 
 // ---------- boot: the scenes are drawn in code, so the office is ready as soon as the data arrives ----------
 resize();
-window.cloudlogOffice = { update, command: (key, kind) => command(key, kind), handoff: h => deliver(agents.get(h.from), [h]), _debug: () => ({ agents, floor, camera }) };
+window.cloudlogOffice = { update, command: (key, kind) => command(key, kind), handoff: h => deliver(agents.get(h.from), [h]), _debug: () => ({ agents, floor, camera, deskOf, renderer }) };
 info.textContent = '等待資料…';
 if (window.cloudlogBridge) window.cloudlogBridge.refresh();

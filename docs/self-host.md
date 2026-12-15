@@ -65,7 +65,7 @@
 1. 把 `js/config.example.js` 的內容複製到 `js/config.js`（覆蓋原作者的設定），然後填：
    - `endpoint`：上一步的 `/exec` 網址。
    - `officeTeams`：TEAM 的順序。同 TEAM 兩人以上才有自己的區域，依這個順序排：離岸風場前 3 個 TEAM 各一座風機平台、桌上模型前 2 個 TEAM 各一區，其他人坐「專案・個人」。沒列到的 TEAM 排在後面。座位數量依人數自動增加。
-   - `agents`（可省略）：代理人暱稱與 3D 外觀，以 email＋TEAM 對應。沒列到的人顯示 email 的 @ 前段。辦公室名牌預設只顯示一個字（暱稱去掉開頭的「小」「阿」取第一個字，重複就換下一個字），想指定就加 `abbr: '字'`。
+   - `agents`（可省略）：代理人暱稱與 3D 外觀，以 email＋TEAM 對應。沒列到的人顯示 email 的 @ 前段。辦公室名牌預設只顯示一個字（暱稱去掉開頭的「小」「阿」取第一個字，重複就換下一個字），想指定就加 `abbr: '字'`。想用插畫頭像就加 `pic: '代號'`，並把四張圖放進 `picDir`（預設 `img/agents/`）：`<代號>_working.jpg`（工作中）、`_busy`（忙碌中）、`_resting`（休息中）、`_idle`（閒置中），正方形，建議 360～512 px；沒有 `pic` 的人照舊用一字圓章與文字卡。
    - 其他 AI（ChatGPT、Gemini…）也可以加進 `agents`，標 `ext: true, keep: true`，TEAM 寫平台名稱；用法見 [其他 AI 加入雲端辦公室](other-ai.md)。暫時不想顯示某個代理人（資料保留）就標 `hide: true`。
    - `theme`：預設外觀，`wind`（離岸風場）、`table`（桌上模型），夜晚版是 `windNight`、`tableNight`；使用者可以在辦公室下方按「場景」「時間」自己換，「地面」把海面／桌面換成淺色或白色（瀏覽器記住，不用設定）。場景全部用程式畫，不需要另外的模型檔。
    - `folders`（可省略）：三個資料夾的 ID（和 `Code.gs` 的 `FOLDERS` 一樣），加上 setup 印出的手冊資料夾 ID（`handbook`）與今日簡報檔 ID（`brief`）。填了之後其他 AI 的側欄才有「複製排程提示詞」，人資頁才有「打開今日簡報」。

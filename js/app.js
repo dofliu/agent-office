@@ -5,6 +5,12 @@
   // 離職規則（2026-12-01 老師定）：工作紀錄、指令回報、會議發言都超過 dismissDays 天沒有，就當作已離開，不再出現（設 0 關掉）
   const DISMISS_DAYS = CFG.dismissDays == null ? 14 : Math.max(0, Number(CFG.dismissDays) || 0);
   const SLOW_DAYS = 3;   // 指令收到超過幾天還沒完成，就列進老師待辦
+  // 插畫頭像（2026-12-15 試用：老師做的新海誠風格四態頭像，config.js 的 pic 與 picDir）：依最新工作換成四種狀態之一
+  const PIC_DIR = String(CFG.picDir || 'img/agents/').replace(/\/?$/, '/');
+  const PIC_ST = { working: '工作中', busy: '忙碌中', resting: '休息中', idle: '閒置中' }, PIC_ORDER = ['working', 'busy', 'resting', 'idle'];
+  const ACTIVE_MS = Math.max(.25, Number(CFG.activeHours) || 2) * 3600e3, IDLE_MS = Math.max(ACTIVE_MS, (Number(CFG.idleHours) || 6) * 3600e3);
+  const BUSY_CMDS = 3;   // 手上沒做完的指令幾件以上算忙碌
+  const picUrl = (a, st) => a && a.pic ? PIC_DIR + encodeURIComponent(a.pic) + '_' + (st || a.picState || 'working') + '.jpg' : '';
   const PLAN = window.AGENT_OFFICE_PLAN || null;
   const LS_CACHE = 'agentoffice.cache.v1', LS_INT = 'cloudlog.interval', LS_TEAM = 'cloudlog.team', LS_KEY = 'agentoffice.adminKey', LS_READ = 'agentoffice.readKey';
   const HUES = ['--t0','--t1','--t2','--t3','--t4','--t5'];
@@ -32,7 +38,7 @@
   state.mfiles = state.mfiles || {}; state.cfiles = state.cfiles || {}; state.hfiles = state.hfiles || {};
   let intervalMin = Number(lsGet(LS_INT)) || 5;
   let teamFilter = lsGet(LS_TEAM) || 'all';
-  let view = lsGet('cloudlog.view') === 'bubbles' ? 'bubbles' : 'office';
+  let view = ['bubbles', 'pics'].includes(lsGet('cloudlog.view')) ? lsGet('cloudlog.view') : 'office';
   let manage = false, armedKey = null, armTimer = 0, opBusy = '', opMsg = null, fixTeam = '';
   let adminKey = lsGet(LS_KEY) || '', isAdmin = !!adminKey, adminOpen = false, adminMsg = null, adminBusy = false;
   let readKey = lsGet(LS_READ) || '', readMsg = null, readBusy = false;
@@ -233,13 +239,14 @@
       list.sort((a, b) => b.ts - a.ts);
       const latest = list[0], tk = teamKey(latest.team);
       const cfg = agentCfg(latest.account, latest.team);
-      return { key, account: latest.account, nick: cfg ? cfg.nick : latest.account.split('@')[0], look: cfg && cfg.look || null, role: cfg && cfg.role || '', ext: !!(cfg && cfg.ext), teamKey: tk, list, latest, team: teamInfo[tk], total: list.length, week: list.filter(r => r.ts >= weekAgo).length,
+      return { key, account: latest.account, nick: cfg ? cfg.nick : latest.account.split('@')[0], look: cfg && cfg.look || null, role: cfg && cfg.role || '', ext: !!(cfg && cfg.ext), teamKey: tk,
+        pic: cfg && cfg.pic ? String(cfg.pic) : '', order: cfg ? (CFG.agents || []).indexOf(cfg) : 999, list, latest, team: teamInfo[tk], total: list.length, week: list.filter(r => r.ts >= weekAgo).length,
         ...todayCounts(list.filter(r => fmtDay.format(r.ts) === todayStr)) };
     });
     // 其他 AI 還沒有任何紀錄時，也要出現在辦公室（老師才能點它、代貼回覆）
     for (const x of EXT) { const e = String(x.account).trim().toLowerCase(), acc = state.public ? (HASH_OF.get(e) || e) : e, tk = teamKey(x.team), key = acc + '|' + tk;
       if (accounts.some(a => a.key === key)) continue;
-      accounts.push({ key, account: acc, nick: x.nick, look: x.look || null, role: x.role || '', ext: true, teamKey: tk, list: [], latest: { ts: 0, topic: '還沒有紀錄', content: '', team: x.team, account: acc },
+      accounts.push({ key, account: acc, nick: x.nick, look: x.look || null, role: x.role || '', ext: true, teamKey: tk, list: [], pic: x.pic ? String(x.pic) : '', order: (CFG.agents || []).indexOf(x), latest: { ts: 0, topic: '還沒有紀錄', content: '', team: x.team, account: acc },
         team: teamInfo[tk], total: 0, week: 0, todayWork: 0, todayMeet: 0 }); }
     accounts.sort((a, b) => a.account.localeCompare(b.account) || a.team.label.localeCompare(b.team.label));
     // meetings
@@ -353,6 +360,14 @@
     for (const a of accounts) { const rc = lastRc[a.key], it = a.intro, d = rc && hr.docs.find(x => x.doc === rc.doc);
       const pick = rc && (!it || rc.t >= it.t) ? [`讀《${d ? d.title : rc.doc}》v${rc.version}`, rc.t] : it ? ['寫自我介紹', it.t] : null;
       a.isHr = !!hrKey && a.key === hrKey; a.trainAt = pick ? pick[1] : 0; a.trainWhat = pick ? pick[0] : ''; }
+    // 頭像的四種狀態（和辦公室的人物一樣看最新工作）：2 小時內有新進展＝工作中，其中正在開會、有指令卡住或手上 3 件以上沒做完＝忙碌中；
+    // 2～6 小時＝休息中；超過 6 小時（或從沒寫過）＝閒置中。剛讀完手冊、寫自我介紹（45 分鐘內）也算工作中。
+    for (const a of accounts) {
+      const last = Math.max(a.act.ts || 0, a.trainAt && Date.now() - a.trainAt < 45 * 60e3 ? a.trainAt : 0), age = Date.now() - last;
+      const stuck = a.cmds.filter(c => c.view === 'blocked').length;
+      a.picWhy = a.meetMsg ? '開會中' : stuck ? `${stuck} 件指令卡住` : a.pending >= BUSY_CMDS ? `手上 ${a.pending} 件指令` : '';
+      a.picState = !last || age >= IDLE_MS ? 'idle' : age >= ACTIVE_MS ? 'resting' : a.picWhy ? 'busy' : 'working';
+      if (a.picState !== 'busy') a.picWhy = ''; }
     todo.handbook = hrOn ? hr.docs.flatMap(d => d.pending.map(v => ({ d, v }))) : []; todo.dups = hr.dups;
     todo.n = todo.rulings.length + todo.approvals.length + todo.reqs.length + todo.projReqs.length + todo.blocked.length + todo.slow.length + todo.overdue.length + (noTeam.length ? 1 : 0)
       + todo.handbook.length + todo.dups.length;
@@ -397,9 +412,11 @@
     const stage = $('stage');
     const shown = m.accounts.filter(a => teamFilter === 'all' || a.teamKey === teamFilter);
     const officeBox = $('office');
-    stage.hidden = view !== 'bubbles'; officeBox.hidden = view !== 'office';
+    stage.hidden = view !== 'bubbles'; officeBox.hidden = view !== 'office'; $('wall').hidden = view !== 'pics';
     for (const b of document.querySelectorAll('.views button')) b.setAttribute('aria-selected', String(b.dataset.view === view));
-    if (view === 'bubbles') layoutStage(shown.length); else layoutOffice();
+    if (view === 'bubbles') layoutStage(shown.length); else if (view === 'office') layoutOffice();
+    if (view === 'pics') renderWall(shown);
+    wallRun(view === 'pics');
     try { if (window.cloudlogOffice) window.cloudlogOffice.update(shown, { todo: todoLines(m), hr: hrBoard(m), fresh: freshSet, active: view === 'office', meetings: m.meetings, handoffs: handoffsOf(m, shown),
       projects: m.projects.filter(x => x.status === 'active').map(x => ({ id: x.id, title: x.title, goal: x.p.goal || '', lead: partyName(x.p.lead), members: (x.p.members || []).map(partyName), done: x.done, total: x.cmds.length, openMeetings: x.meetings.filter(q => q.open).length })) }); } catch (e) { console.error(e); }
 
@@ -504,6 +521,112 @@
       el('span', { class: 'topic' }, a.latest.topic),
       el('span', { class: 'meta' }, live ? el('span', { class: 'live', 'aria-hidden': 'true' }) : null, `${rel(a.latest.ts)} · ${a.total} 筆`)
     );
+  }
+
+  // ---------- 頭像檢視（2026-12-15 試用）：每人一張插畫頭像，依最新工作換成工作中／忙碌中／休息中／閒置中，上面疊一層小動畫 ----------
+  const cards = new Map(), hrs = ms => Math.round(ms / 3600e3 * 10) / 10;
+  let wallSig = '';
+  function renderWall(shown) {
+    const wall = $('wall');
+    const list = [...shown].sort((a, b) => (a.order < 0 ? 999 : a.order) - (b.order < 0 ? 999 : b.order) || a.nick.localeCompare(b.nick, 'zh-Hant'));
+    const n = Object.fromEntries(PIC_ORDER.map(k => [k, list.filter(a => a.picState === k).length]));
+    const sig = JSON.stringify(n);
+    if (sig !== wallSig || !wall.firstChild) {
+      wallSig = sig;
+      const head = el('div', { class: 'w-head' },
+        el('div', { class: 'w-legend' }, ...PIC_ORDER.map(k => el('span', { class: 'w-st', 'data-st': k }, el('i', { 'aria-hidden': 'true' }), PIC_ST[k], el('b', {}, String(n[k]))))),
+        el('p', { class: 'w-note' }, `依最新工作換圖：${hrs(ACTIVE_MS)} 小時內有進展＝工作中（開會、指令卡住或手上 ${BUSY_CMDS} 件以上沒做完＝忙碌中），`
+          + `${hrs(ACTIVE_MS)}～${hrs(IDLE_MS)} 小時＝休息中，更久＝閒置中。`));
+      if (wall.firstChild && wall.firstChild.classList.contains('w-head')) wall.replaceChild(head, wall.firstChild); else wall.prepend(head);
+    }
+    let grid = wall.querySelector('.w-grid'); if (!grid) { grid = el('div', { class: 'w-grid' }); wall.append(grid); }
+    if (!list.length) { cards.clear(); grid.replaceChildren(emptyState()); return; }
+    if (grid.querySelector('.empty')) grid.replaceChildren();
+    const keep = new Set(list.map(a => a.key));
+    for (const [k, c] of cards) if (!keep.has(k)) { c.node.remove(); cards.delete(k); }
+    list.forEach((a, i) => {
+      let c = cards.get(a.key);
+      if (!c) {
+        const img = el('img', { alt: '', decoding: 'async', draggable: 'false' }), cv = el('canvas', { 'aria-hidden': 'true' });
+        const node = el('button', { class: 'pcard', type: 'button', onclick: () => openDrawer(a.key) },
+          el('span', { class: 'p-img' }, img, cv, el('span', { class: 'p-ini', 'aria-hidden': 'true' }), el('span', { class: 'p-st' })),
+          el('span', { class: 'p-name' }, el('b'), el('span', { class: 'team' })),
+          el('span', { class: 'p-topic' }), el('span', { class: 'p-meta' }));
+        img.addEventListener('error', () => { node.classList.add('nopic'); });
+        img.addEventListener('load', () => { node.classList.remove('nopic'); });
+        c = { node, img, cv, seed: seeded(a.key)() * 10 }; cards.set(a.key, c);
+      }
+      const st = a.picState || 'idle', q = s => c.node.querySelector(s);
+      c.st = st; c.node.dataset.st = st;
+      c.node.style.setProperty('--hue', a.team ? a.team.hue : 'var(--t5)');
+      c.node.classList.toggle('fresh', freshSet.has(a.key));
+      const url = picUrl(a, st);
+      if (!url) c.node.classList.add('nopic');
+      else if (c.img.getAttribute('src') !== url) c.img.src = url;
+      q('.p-ini').textContent = [...a.nick.replace(/^[小阿](?=.)/, '')][0] || '?';
+      q('.p-st').textContent = PIC_ST[st];
+      q('.p-name b').textContent = a.nick;
+      q('.p-name .team').textContent = a.team ? a.team.label : '未標示';
+      const work = a.meetMsg ? '開會：' + (a.lastSay && a.lastSay.meetingTitle || '') : a.act && a.act.ts ? a.act.topic : '還沒有紀錄';
+      q('.p-topic').textContent = work;
+      q('.p-meta').textContent = [a.act && a.act.ts ? rel(a.act.ts) : '', a.picWhy || (a.pending ? `待辦指令 ${a.pending}` : '')].filter(Boolean).join(' · ') || ' ';
+      c.node.setAttribute('aria-label', `${a.nick}，${a.team ? a.team.label : ''}，${PIC_ST[st]}${a.picWhy ? '（' + a.picWhy + '）' : ''}，最新：${work}。開啟紀錄與指令`);
+      if (grid.children[i] !== c.node) grid.insertBefore(c.node, grid.children[i] || null);
+    });
+  }
+  // 頭像上的小動畫（參考老師頁面的四態動畫重寫）：工作中＝螢幕光與往上飄的光點、閒置中＝雲與光暈、休息中＝檯燈、熱氣與 Zzz、忙碌中＝紙張亂飛、汗滴、驚嘆號。
+  // 只在「頭像」檢視看得到、分頁在前景時畫，每秒約 20 張；系統設定減少動態時只畫一張不動的。
+  const reduceMotion = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
+  let wallOn = false, wallRaf = 0, wallLast = 0;
+  function wallRun(on) {
+    wallOn = on;
+    if (on && !wallRaf) wallRaf = requestAnimationFrame(wallTick);
+  }
+  function wallTick(now) {
+    wallRaf = 0;
+    if (!wallOn) return;
+    if (!document.hidden && now - wallLast > 48) { wallLast = now; const t = reduceMotion ? 0 : now / 1000;
+      for (const c of cards.values()) {
+        if (!c.node.isConnected || c.node.classList.contains('nopic')) continue;
+        const w = c.cv.clientWidth; if (!w) continue;
+        const px = Math.round(w * Math.min(2, devicePixelRatio || 1));
+        if (c.cv.width !== px) { c.cv.width = px; c.cv.height = px; c.drawn = ''; }
+        if (reduceMotion && c.drawn === c.st) continue;
+        drawFx(c.cv.getContext('2d'), px, c.st, (t / 3.2 + c.seed) % 1, c.seed); c.drawn = c.st;
+      } }
+    if (!reduceMotion || [...cards.values()].some(c => c.drawn !== c.st)) wallRaf = requestAnimationFrame(wallTick);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && wallOn) wallRun(true); });
+  function drawFx(ctx, S, st, t, seed) {
+    const k = S / 180, A = t * Math.PI * 2, TAU = Math.PI * 2;
+    ctx.clearRect(0, 0, S, S); ctx.save(); ctx.scale(k, k);
+    const dot = (x, y, r, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); };
+    const glow = (x, y, r, c0, c1) => { const g = ctx.createRadialGradient(x, y, 2, x, y, r); g.addColorStop(0, c0); g.addColorStop(1, c1); ctx.fillStyle = g; ctx.fillRect(0, 0, 180, 180); };
+    if (st === 'working') {
+      glow(68, 130, 118, `rgba(56,189,248,${(.08 + .1 * (.5 + .5 * Math.sin(A))).toFixed(3)})`, 'rgba(16,185,129,0)');
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(52,211,153,.9)'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(160, 20, 9, A, A + 4.2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(125,211,252,.7)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(160, 20, 5.5, -A * 1.5, -A * 1.5 + Math.PI); ctx.stroke();
+      for (let i = 0; i < 7; i++) { const x = (i * 23 + 18 + seed * 40) % 180, y = 180 - ((t * 198 + i * 24) % 180), a = Math.sin((180 - y) / 180 * Math.PI);
+        dot(x, y, 1.9, i % 2 ? `rgba(125,211,252,${(.85 * a).toFixed(2)})` : `rgba(110,231,183,${(.85 * a).toFixed(2)})`); }
+    } else if (st === 'idle') {
+      for (let c = 0; c < 3; c++) { const x = ((t * 240 + c * 55 + seed * 30) % 240) - 30; ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.beginPath(); ctx.ellipse(x, 18 + c * 16, 24, 8, 0, 0, TAU); ctx.fill(); }
+      const fx = 180 * (.2 + .6 * (.5 + .5 * Math.sin(A))), g = ctx.createRadialGradient(fx, 40, 2, fx, 40, 36);
+      g.addColorStop(0, 'rgba(254,240,138,.38)'); g.addColorStop(.5, 'rgba(125,211,252,.15)'); g.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, 180, 180);
+      for (let i = 0; i < 6; i++) dot((t * 126 + i * 28) % 180, (i * 25 + Math.sin(A + i) * 8 + 180) % 180, 1.5, 'rgba(255,251,235,.85)');
+    } else if (st === 'resting') {
+      glow(45, 63, 126, `rgba(251,191,36,${(.08 + .08 * Math.sin(A)).toFixed(3)})`, 'rgba(30,27,75,.16)');
+      ctx.strokeStyle = 'rgba(248,250,252,.5)'; ctx.lineWidth = 1.6;
+      for (let s = 0; s < 2; s++) { ctx.beginPath(); for (let i = 0; i <= 8; i++) { const p = i / 8, x = 40 + s * 10 + Math.sin(A + p * 4 + s) * 3.5, y = 151 - p * 28 - ((t * 14) % 14); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); }
+      ctx.font = '800 22px "Noto Sans TC",system-ui,sans-serif';
+      for (let z = 0; z < 3; z++) { const p = (t + z / 3) % 1; ctx.fillStyle = `rgba(221,214,254,${(1 - p).toFixed(2)})`; ctx.fillText(z ? 'z' : 'Z', 126 + Math.sin(p * 6) * 4 + z * 5, 65 - p * 47); }
+    } else if (st === 'busy') {
+      for (let p = 0; p < 3; p++) { const q = (t + p / 3) % 1; ctx.save(); ctx.translate(180 * (.15 + p * .32) + Math.sin(q * TAU) * 14, q * 210 - 15); ctx.rotate(q * TAU + p);
+        ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillRect(-6, -8, 12, 16); ctx.strokeStyle = 'rgba(148,163,184,.75)'; ctx.lineWidth = 1; ctx.strokeRect(-6, -8, 12, 16); ctx.restore(); }
+      for (let d = 0; d < 2; d++) { const q = (t * 1.5 + d * .5) % 1; dot(180 * (.34 + d * .32), 50 + q * 18, 2.4, `rgba(125,211,252,${(1 - q).toFixed(2)})`); }
+      if (Math.sin(A * 4) > 0) { dot(162, 18, 9, 'rgba(244,63,94,.95)'); ctx.fillStyle = '#fff'; ctx.font = '800 13px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', 162, 18.5); }
+    }
+    ctx.restore();
   }
 
   function emptyState() {
@@ -622,11 +745,13 @@
       el('div', { class: 'scrim', onclick: closeDrawer }),
       el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dTitle', style: `--hue:${hue}` },
         el('div', { class: 'd-head', style: `--hue:${hue}` },
-          el('div', { class: 'avatar', 'aria-hidden': 'true' }, a.nick.charAt(0).toUpperCase()),
+          a.pic ? el('img', { class: 'avatar pic', 'data-st': a.picState, src: picUrl(a), alt: '', 'aria-hidden': 'true', onerror: e => { e.target.hidden = true; } })
+            : el('div', { class: 'avatar', 'aria-hidden': 'true' }, a.nick.charAt(0).toUpperCase()),
           el('div', { class: 'd-title' },
             el('b', { class: 'nick', id: 'dTitle' }, a.nick),
             el('span', { class: 'email' }, a.account.startsWith('#') ? '公開精簡版不顯示 email' : a.account),
-            el('span', { class: 'sub' }, el('span', { class: 'team' }, a.team ? a.team.label : '未標示'), a.total ? `共 ${a.total} 筆 · 近 7 天 ${a.week} 筆` : '還沒有紀錄'),
+            el('span', { class: 'sub' }, el('span', { class: 'team' }, a.team ? a.team.label : '未標示'), a.pic ? el('span', { class: 'p-tag', 'data-st': a.picState }, PIC_ST[a.picState] + (a.picWhy ? '・' + a.picWhy : '')) : null,
+              a.total ? `共 ${a.total} 筆 · 近 7 天 ${a.week} 筆` : '還沒有紀錄'),
             a.role ? el('span', { class: 'sub' }, '負責：' + a.role) : null),
           el('div', { class: 'd-tools' }, manageBtn, closeBtn)),
         el('div', { class: 'd-body' },

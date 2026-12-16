@@ -1,16 +1,22 @@
-// 雲端紀錄看板：資料、圓框檢視、側欄；登入管理模式後可寫入（經 Apps Script）
+// 雲端紀錄看板：資料、頭像方框、側欄；登入管理模式後可寫入（經 Apps Script）
 (() => {
   // Settings live in config.js (window.AGENT_OFFICE_CONFIG).
   const CFG = window.AGENT_OFFICE_CONFIG || {};
   // 離職規則（2026-12-01 老師定）：工作紀錄、指令回報、會議發言都超過 dismissDays 天沒有，就當作已離開，不再出現（設 0 關掉）
   const DISMISS_DAYS = CFG.dismissDays == null ? 14 : Math.max(0, Number(CFG.dismissDays) || 0);
   const SLOW_DAYS = 3;   // 指令收到超過幾天還沒完成，就列進老師待辦
-  // 插畫頭像（2026-12-15 試用：老師做的新海誠風格四態頭像，config.js 的 pic 與 picDir）：依最新工作換成四種狀態之一
+  // 頭像（2026-12-15 試用，2026-12-16 起是主畫面）：config.js 的 pic、picDir、picExt；依最新工作換成四種狀態之一的圖。
+  // picExt：jpg、png 是靜態圖（上面疊一層小動畫）；gif、webp 是動畫圖；mp4、webm 是影片（無聲、循環、捲出畫面就暫停）。agents 裡每個人也可以自己寫 picExt。
   const PIC_DIR = String(CFG.picDir || 'img/agents/').replace(/\/?$/, '/');
+  const extNorm = x => String(x || '').replace(/^\./, '').toLowerCase();
+  const PIC_EXT = extNorm(CFG.picExt) || 'jpg', PIC_FX = CFG.picFx !== false;
   const PIC_ST = { working: '工作中', busy: '忙碌中', resting: '休息中', idle: '閒置中' }, PIC_ORDER = ['working', 'busy', 'resting', 'idle'];
   const ACTIVE_MS = Math.max(.25, Number(CFG.activeHours) || 2) * 3600e3, IDLE_MS = Math.max(ACTIVE_MS, (Number(CFG.idleHours) || 6) * 3600e3);
   const BUSY_CMDS = 3;   // 手上沒做完的指令幾件以上算忙碌
-  const picUrl = (a, st) => a && a.pic ? PIC_DIR + encodeURIComponent(a.pic) + '_' + (st || a.picState || 'working') + '.jpg' : '';
+  const picExtOf = a => extNorm(a && a.picExt) || PIC_EXT, isVideo = x => x === 'mp4' || x === 'webm';
+  const hasFx = a => PIC_FX && /^(jpe?g|png)$/.test(picExtOf(a));   // 只有靜態圖疊小動畫；動畫圖、影片本身會動
+  const picUrl = (a, st) => a && a.pic ? PIC_DIR + encodeURIComponent(a.pic) + '_' + (st || a.picState || 'working') + '.' + picExtOf(a) : '';
+  const iniOf = a => a.abbr || [...String(a.nick || '').replace(/^[小阿](?=.)/, '')][0] || '?';   // 沒有頭像時方框裡的一個字
   const PLAN = window.AGENT_OFFICE_PLAN || null;
   const LS_CACHE = 'agentoffice.cache.v1', LS_INT = 'cloudlog.interval', LS_TEAM = 'cloudlog.team', LS_KEY = 'agentoffice.adminKey', LS_READ = 'agentoffice.readKey';
   const HUES = ['--t0','--t1','--t2','--t3','--t4','--t5'];
@@ -38,7 +44,6 @@
   state.mfiles = state.mfiles || {}; state.cfiles = state.cfiles || {}; state.hfiles = state.hfiles || {};
   let intervalMin = Number(lsGet(LS_INT)) || 5;
   let teamFilter = lsGet(LS_TEAM) || 'all';
-  let view = ['bubbles', 'pics'].includes(lsGet('cloudlog.view')) ? lsGet('cloudlog.view') : 'office';
   let manage = false, armedKey = null, armTimer = 0, opBusy = '', opMsg = null, fixTeam = '';
   let adminKey = lsGet(LS_KEY) || '', isAdmin = !!adminKey, adminOpen = false, adminMsg = null, adminBusy = false;
   let readKey = lsGet(LS_READ) || '', readMsg = null, readBusy = false;
@@ -216,7 +221,7 @@
   function model() {
     const allRecs = [];
     for (const f of Object.values(state.files)) if (f.rec) allRecs.push({ ...f.rec, fileId: f.id, viewUrl: f.viewUrl, title: f.title });
-    // 沒填 TEAM 的紀錄不自成一組（不然辦公室會多出一個沒有暱稱的人），放到「老師待辦」等老師歸到正確的 TEAM
+    // 沒填 TEAM 的紀錄不自成一組（不然會多出一個沒有暱稱的人），放到「老師待辦」等老師歸到正確的 TEAM
     const noTeam = allRecs.filter(r => teamKey(r.team) === '—').sort((a, b) => b.ts - a.ts), recs = allRecs.filter(r => teamKey(r.team) !== '—');
     // team label = most common spelling of the key (without a "TEAM " prefix)
     const teamCounts = {}, spell = {};
@@ -239,14 +244,14 @@
       list.sort((a, b) => b.ts - a.ts);
       const latest = list[0], tk = teamKey(latest.team);
       const cfg = agentCfg(latest.account, latest.team);
-      return { key, account: latest.account, nick: cfg ? cfg.nick : latest.account.split('@')[0], look: cfg && cfg.look || null, role: cfg && cfg.role || '', ext: !!(cfg && cfg.ext), teamKey: tk,
-        pic: cfg && cfg.pic ? String(cfg.pic) : '', order: cfg ? (CFG.agents || []).indexOf(cfg) : 999, list, latest, team: teamInfo[tk], total: list.length, week: list.filter(r => r.ts >= weekAgo).length,
+      return { key, account: latest.account, nick: cfg ? cfg.nick : latest.account.split('@')[0], role: cfg && cfg.role || '', ext: !!(cfg && cfg.ext), teamKey: tk,
+        pic: cfg && cfg.pic ? String(cfg.pic) : '', picExt: cfg && cfg.picExt || '', abbr: cfg && cfg.abbr || '', order: cfg ? (CFG.agents || []).indexOf(cfg) : 999, list, latest, team: teamInfo[tk], total: list.length, week: list.filter(r => r.ts >= weekAgo).length,
         ...todayCounts(list.filter(r => fmtDay.format(r.ts) === todayStr)) };
     });
-    // 其他 AI 還沒有任何紀錄時，也要出現在辦公室（老師才能點它、代貼回覆）
+    // 其他 AI 還沒有任何紀錄時也要出現（老師才能點它、代貼回覆）
     for (const x of EXT) { const e = String(x.account).trim().toLowerCase(), acc = state.public ? (HASH_OF.get(e) || e) : e, tk = teamKey(x.team), key = acc + '|' + tk;
       if (accounts.some(a => a.key === key)) continue;
-      accounts.push({ key, account: acc, nick: x.nick, look: x.look || null, role: x.role || '', ext: true, teamKey: tk, list: [], pic: x.pic ? String(x.pic) : '', order: (CFG.agents || []).indexOf(x), latest: { ts: 0, topic: '還沒有紀錄', content: '', team: x.team, account: acc },
+      accounts.push({ key, account: acc, nick: x.nick, role: x.role || '', ext: true, teamKey: tk, list: [], pic: x.pic ? String(x.pic) : '', picExt: x.picExt || '', abbr: x.abbr || '', order: (CFG.agents || []).indexOf(x), latest: { ts: 0, topic: '還沒有紀錄', content: '', team: x.team, account: acc },
         team: teamInfo[tk], total: 0, week: 0, todayWork: 0, todayMeet: 0 }); }
     accounts.sort((a, b) => a.account.localeCompare(b.account) || a.team.label.localeCompare(b.team.label));
     // meetings
@@ -329,7 +334,7 @@
       for (const x of mlist) for (const q of x.msgs) if (isMe(q.from, a) && (!best || q.ts > best.ts)) best = { ...q, meetingTitle: x.title, projectId: (x.agenda && x.agenda.project_id) || '' };
       a.lastSay = best;
       a.meetMsg = best && Date.now() - best.ts < 45 * 60e3 ? best : null;
-      // newest piece of work: a record, a report on a command, or a meeting message (the 3D office seats people by this)
+      // newest piece of work: a record, a report on a command, or a meeting message (the portrait state follows this)
       let act = { ts: a.latest.ts, kind: 'rec', topic: a.latest.topic, content: a.latest.content || '', project_id: a.latest.project_id || '', stage: a.latest.stage || '' };
       for (const c of clist) for (const k of c.acks)
         if (k.ts > act.ts && isMe(k.by, a)) act = { ts: k.ts, kind: 'ack', topic: c.cmd.title || c.id, content: k.note || '', status: k.status, project_id: c.cmd.project_id || '', stage: (STAGE_ZH[k.stage] && k.stage) || ACK_STAGE[k.status] || '' };
@@ -338,7 +343,7 @@
       a.act = act;
       a.work = workItems(a, clist);
     }
-    // 兩週以上沒有任何消息的代理人（帳號已取消等）不再出現：不畫在辦公室與圓框，也不會出現在發起會議、建立專案的名單裡
+    // 兩週以上沒有任何消息的代理人（帳號已取消等）不再出現：頭像方框看不到，也不會出現在發起會議、建立專案的名單裡
     const keepOf = a => { const c = agentCfg(a.account, a.latest.team); return !!(c && c.keep); };   // config 標 keep 的人（例如只在有指令時才工作的阿誠）不受離開規則影響
     // config 標 hide 的人（2026-12-06：連不上雲端資料夾的三個 GPT Plus）直接不顯示，和離開的人一樣處理；a.hidden 用來寫不同的說明
     const hideOf = a => { const c = agentCfg(a.account, a.latest.team); return !!(c && c.hide); };
@@ -354,13 +359,12 @@
     const hr = hbState(Date.now()), hrOn = !state.public && !!state.hdocs;
     hr.on = hrOn; hr.dups = hrOn ? (state.dups || []).filter(d => d && d.a && d.b && !dupDone.has(dupSig(d)) && !NOT_WORK.test(d.a.topic || '') && !NOT_WORK.test(d.b.topic || '')) : [];
     for (const a of accounts) { a.reads = hr.docs.filter(d => d.required).map(d => ({ d, st: readOf(hr, a.key, d) })); a.unread = a.reads.filter(r => r.st === 'old' || r.st === 'no').length; a.intro = hr.intros[a.key] || null; }
-    // 辦公室：人資坐人資・培訓的人資座位；剛讀完手冊（回條）或寫自我介紹的人，45 分鐘內到人資・培訓（office.js 的「培訓」狀態）
-    const hrAcc = CFG.hr && CFG.hr.account ? String(CFG.hr.account).trim().toLowerCase() : '', hrKey = hrAcc ? (state.public ? HASH_OF.get(hrAcc) || hrAcc : hrAcc) + '|' + teamKey(CFG.hr.team) : '';
+    // 剛讀完手冊（回條）或寫自我介紹的人，45 分鐘內算工作中，方框下面寫讀了什麼（trainWhat）
     const lastRc = {}; for (const r of hr.receipts) if (!lastRc[r.key] || lastRc[r.key].t < r.t) lastRc[r.key] = r;
     for (const a of accounts) { const rc = lastRc[a.key], it = a.intro, d = rc && hr.docs.find(x => x.doc === rc.doc);
       const pick = rc && (!it || rc.t >= it.t) ? [`讀《${d ? d.title : rc.doc}》v${rc.version}`, rc.t] : it ? ['寫自我介紹', it.t] : null;
-      a.isHr = !!hrKey && a.key === hrKey; a.trainAt = pick ? pick[1] : 0; a.trainWhat = pick ? pick[0] : ''; }
-    // 頭像的四種狀態（和辦公室的人物一樣看最新工作）：2 小時內有新進展＝工作中，其中正在開會、有指令卡住或手上 3 件以上沒做完＝忙碌中；
+      a.trainAt = pick ? pick[1] : 0; a.trainWhat = pick ? pick[0] : ''; }
+    // 頭像的四種狀態（看最新工作）：2 小時內有新進展＝工作中，其中正在開會、有指令卡住或手上 3 件以上沒做完＝忙碌中；
     // 2～6 小時＝休息中；超過 6 小時（或從沒寫過）＝閒置中。剛讀完手冊、寫自我介紹（45 分鐘內）也算工作中。
     for (const a of accounts) {
       const last = Math.max(a.act.ts || 0, a.trainAt && Date.now() - a.trainAt < 45 * 60e3 ? a.trainAt : 0), age = Date.now() - last;
@@ -376,7 +380,6 @@
   }
 
   // ---------- render ----------
-  const orbs = new Map();
   function seeded(str) { let h = 2166136261; for (const c of str) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return () => ((h = Math.imul(h ^ (h >>> 13), 1274126177)) >>> 0) / 4294967296; }
 
   function render() {
@@ -407,38 +410,11 @@
       if (firstRenderDone && prevLatest[a.key] == null && Object.keys(prevLatest).length) freshSet.add(a.key);
       prevLatest[a.key] = a.latest.ts;
     }
-    if (m.accounts.length) firstRenderDone = true;
+    if (m.recs.length || Object.keys(state.files).length) firstRenderDone = true;   // 等真的讀到資料才開始標 NEW（第一次打開時不要每個人都是 NEW）
 
-    const stage = $('stage');
     const shown = m.accounts.filter(a => teamFilter === 'all' || a.teamKey === teamFilter);
-    const officeBox = $('office');
-    stage.hidden = view !== 'bubbles'; officeBox.hidden = view !== 'office'; $('wall').hidden = view !== 'pics';
-    for (const b of document.querySelectorAll('.views button')) b.setAttribute('aria-selected', String(b.dataset.view === view));
-    if (view === 'bubbles') layoutStage(shown.length); else if (view === 'office') layoutOffice();
-    if (view === 'pics') renderWall(shown);
-    wallRun(view === 'pics');
-    try { if (window.cloudlogOffice) window.cloudlogOffice.update(shown, { todo: todoLines(m), hr: hrBoard(m), fresh: freshSet, active: view === 'office', meetings: m.meetings, handoffs: handoffsOf(m, shown),
-      projects: m.projects.filter(x => x.status === 'active').map(x => ({ id: x.id, title: x.title, goal: x.p.goal || '', lead: partyName(x.p.lead), members: (x.p.members || []).map(partyName), done: x.done, total: x.cmds.length, openMeetings: x.meetings.filter(q => q.open).length })) }); } catch (e) { console.error(e); }
-
-    if (!shown.length) {
-      orbs.clear();
-      stage.replaceChildren(emptyState());
-    } else {
-      if (stage.querySelector('.empty')) stage.replaceChildren();
-      const keep = new Set(shown.map(a => a.key));
-      for (const [k, node] of orbs) if (!keep.has(k)) { node.remove(); orbs.delete(k); }
-      shown.forEach((a, i) => {
-        let node = orbs.get(a.key);
-        if (!node) {
-          const rnd = seeded(a.key);
-          node = el('div', { class: 'orb', style: `--dur:${(6 + rnd() * 4).toFixed(2)}s;--delay:-${(rnd() * 6).toFixed(2)}s;--dx:${(rnd() * 14 - 7).toFixed(1)}px` });
-          node.append(el('button', { class: 'bubble', type: 'button', onclick: () => openDrawer(a.key) }));
-          orbs.set(a.key, node);
-        }
-        fillBubble(node.firstChild, a);
-        if (stage.children[i] !== node) stage.insertBefore(node, stage.children[i] || null);
-      });
-    }
+    renderWall(shown);
+    wallRun(true);
     if (openAccount && !drawerTyping()) renderDrawer(m);
     if (openMeet && !drawerTyping()) renderMeetDrawer(m);
     if (adminOpen && !drawerTyping()) renderAdminDrawer(m);
@@ -455,13 +431,6 @@
   }
   // only pause redraws while the viewer is typing or picking; ticking a checkbox must redraw (attendee count, host list)
   const drawerTyping = () => { const ae = document.activeElement; return !!(ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && /^(text|search|password|number)$/.test(ae.type))) && $('drawerHost').contains(ae)); };
-  function layoutOffice() {
-    const o = $('office'); const phone = window.innerWidth < 620;
-    if (document.body.classList.contains('focus')) { o.style.setProperty('--oh', (window.innerHeight - 8) + 'px'); return; }
-    const top = o.getBoundingClientRect().top + window.scrollY;
-    const h = Math.max(phone ? 340 : 420, Math.min(900, window.innerHeight - top - (phone ? 12 : 64)));
-    o.style.setProperty('--oh', h + 'px');
-  }
   $('meetBtn').addEventListener('click', () => openMeetings('list'));
   function openTodo() { lastFocus = document.activeElement; hrOpen = null; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; todoOpen = true; opMsg = null; render(); }
   if ($('todoBtn')) $('todoBtn').addEventListener('click', openTodo);
@@ -474,109 +443,87 @@
   if ($('planBtn')) { if (!PLAN) $('planBtn').hidden = true; else $('planBtn').addEventListener('click', openPlan); }
   $('adminBtn').addEventListener('click', openAdmin);
   if ($('readBtn')) $('readBtn').addEventListener('click', openAdmin);
-  const setFocus = on => { document.body.classList.toggle('focus', on); $('oFull').setAttribute('aria-pressed', String(on)); $('oFull').textContent = on ? '結束全螢幕' : '全螢幕'; lsSet('cloudlog.focus', on ? '1' : '0'); render(); if (on) $('office').scrollIntoView({ block: 'start' }); };
-  $('oFull').addEventListener('click', () => setFocus(!document.body.classList.contains('focus')));
-  if (lsGet('cloudlog.focus') === '1') document.body.classList.add('focus');
-  for (const b of document.querySelectorAll('.views button')) b.addEventListener('click', () => { view = b.dataset.view; lsSet('cloudlog.view', view); render(); });
-  window.cloudlogBridge = { sched: (kind, x) => ({ test: schedTest, full: schedFull, half: schedHalf })[kind]({ nick: x.nick, account: x.account, team: { label: x.team }, role: x.role }), todo: () => openTodo(), hr: id => openHr(id), open: k => openDrawer(k), meetings: id => openMeetings(id), plan: () => openPlan(), project: id => openProjects(id), refresh: () => render(), name: p => partyName(p),
-    // 3D 投影幕播放會議簡報時，直接在投影幕核准結論
-    ruling: id => { const x = model().meetings.find(q => q.id === id); return x ? { awaiting: !!x.awaitingRuling, n: (x.minutes && x.minutes.actions || []).length, admin: isAdmin, ruling: x.ruling ? x.ruling.decision : null } : null; },
-    approve: async id => { const m = model(), x = m.meetings.find(q => q.id === id);
-      if (!x || !x.awaitingRuling) return { bad: true, text: '這場會議已經裁示過了。' };
-      if (!isAdmin) return { bad: true, text: '請先管理登入。' };
-      if (!ruleDraft[x.id]) ruleDraft[x.id] = { mode: null, acts: (x.minutes.actions || []).map(a => ({ to: (m.accounts.find(q => isMe(a.to, q)) || {}).key || '', task: a.task || '' })), note: '' };
-      await sendRuling(x, m, 'approved'); return sendMsg || { bad: true, text: '送出失敗，請到會議頁再試一次。' }; },
-    login: () => openAdmin() };
+  // 從瀏覽器主控台或其他頁面呼叫：例如 cloudlogBridge.sched('full', { nick, account, team, role }) 產生其他 AI 的排程提示詞
+  window.cloudlogBridge = { sched: (kind, x) => ({ test: schedTest, full: schedFull, half: schedHalf })[kind]({ nick: x.nick, account: x.account, team: { label: x.team }, role: x.role }), todo: () => openTodo(), hr: id => openHr(id), open: k => openDrawer(k), meetings: id => openMeetings(id), plan: () => openPlan(), project: id => openProjects(id), refresh: () => render(), name: p => partyName(p), login: () => openAdmin() };
 
-  const MIN_SLOTS = 15;
-  function layoutStage(n) {
-    const stage = $('stage');
-    const W = stage.clientWidth, phone = W < 520, g = phone ? 8 : 20;
-    const top = stage.getBoundingClientRect().top + window.scrollY;
-    // phone: fit every circle actually shown on one screen; desktop: keep room for at least 15
-    const H = Math.max(phone ? 220 : 300, window.innerHeight - top - (phone ? 16 : 70));
-    const N = phone ? Math.max(1, n) : Math.max(MIN_SLOTS, n);
-    const maxD = phone ? 170 : 196, minD = phone ? 84 : 116;
-    let d = minD, cols = Math.max(1, Math.floor((W + g) / (minD + g)));
-    for (let t = maxD; t >= minD; t -= 2) {
-      const c = Math.max(1, Math.floor((W + g) / (t + g)));
-      if (Math.ceil(N / c) * (t + g) - g <= H) { d = t; cols = c; break; }
-    }
-    cols = Math.max(1, Math.min(cols, Math.max(n, 1)));
-    stage.style.setProperty('--d', d + 'px');
-    stage.style.setProperty('--cols', String(cols));
-    stage.style.setProperty('--g', g + 'px');
-  }
   let rsT = 0;
   window.addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(() => render(), 120); });
 
-  function fillBubble(b, a) {
-    b.style.setProperty('--hue', a.team ? a.team.hue : 'var(--t5)');
-    b.classList.toggle('fresh', freshSet.has(a.key));
-    b.setAttribute('aria-label', `${a.nick}（${a.account}），${a.team ? a.team.label : ''}，最新：${a.latest.topic}，${rel(a.latest.ts)}。開啟最近 10 筆紀錄`);
-    const live = Date.now() - a.latest.ts < 3600e3;
-    b.replaceChildren(
-      el('span', { class: 'team' }, a.team ? a.team.label : '未標示'),
-      el('span', { class: 'nick' }, a.nick),
-      el('span', { class: 'topic' }, a.latest.topic),
-      el('span', { class: 'meta' }, live ? el('span', { class: 'live', 'aria-hidden': 'true' }) : null, `${rel(a.latest.ts)} · ${a.total} 筆`)
-    );
-  }
-
-  // ---------- 頭像檢視（2026-12-15 試用）：每人一張插畫頭像，依最新工作換成工作中／忙碌中／休息中／閒置中，上面疊一層小動畫 ----------
+  // ---------- 頭像方框（2026-12-15 試用、2026-12-16 起是主畫面，取代 3D 辦公室與圓框）----------
+  // 每人一個方框：依最新工作換成工作中／忙碌中／休息中／閒置中的圖（靜態圖上疊一層小動畫，動畫圖與影片本身會動），
+  // 框裡左下角是名字與狀態，方框下面兩行寫最近的工作。
   const cards = new Map(), hrs = ms => Math.round(ms / 3600e3 * 10) / 10;
-  let wallSig = '';
+  const reduceMotion = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
+  // 影片只在看得到時播放（捲出畫面、分頁在背景就暫停），系統設定減少動態時不自動播放
+  const vio = 'IntersectionObserver' in window ? new IntersectionObserver(es => { for (const e of es) { const c = cards.get(e.target.dataset.key); if (c) { c.seen = e.isIntersecting; playCard(c); } } }, { rootMargin: '80px' }) : null;
+  const playCard = c => { if (!c.vid) return; const v = c.media; if (c.seen && !document.hidden && !reduceMotion && v.getAttribute('src')) v.play().catch(() => {}); else v.pause(); };
+  // 頭像的圖或影片（影片要 muted＋playsinline 才能在手機自動播放）
+  function picMedia(vid) {
+    if (!vid) return el('img', { alt: '', decoding: 'async', draggable: 'false' });
+    const v = el('video', { muted: '', loop: '', playsinline: '', preload: 'metadata', disablepictureinpicture: '', 'aria-hidden': 'true' }); v.muted = true; return v;
+  }
+  // 方框下面兩行的文字：開會中寫會議，剛讀完手冊寫讀了什麼，其他寫最新工作（主題＋內容開頭）
+  function workLine(a) {
+    if (a.meetMsg) return ['開會：' + (a.lastSay && a.lastSay.meetingTitle || ''), a.meetMsg.content || ''];
+    if (a.trainAt && Date.now() - a.trainAt < 45 * 60e3 && a.trainAt >= (a.act && a.act.ts || 0)) return [a.trainWhat, ''];
+    if (!a.act || !a.act.ts) return ['還沒有紀錄', ''];
+    const pre = a.act.kind === 'ack' ? '回報指令' + (a.act.stageLabel ? '・' + a.act.stageLabel : '') + '：' : '';
+    return [pre + a.act.topic, String(a.act.content || '').replace(/【[^】]*】/g, '').replace(/\s+/g, ' ').trim().slice(0, 90)];
+  }
   function renderWall(shown) {
     const wall = $('wall');
     const list = [...shown].sort((a, b) => (a.order < 0 ? 999 : a.order) - (b.order < 0 ? 999 : b.order) || a.nick.localeCompare(b.nick, 'zh-Hant'));
     const n = Object.fromEntries(PIC_ORDER.map(k => [k, list.filter(a => a.picState === k).length]));
-    const sig = JSON.stringify(n);
-    if (sig !== wallSig || !wall.firstChild) {
-      wallSig = sig;
-      const head = el('div', { class: 'w-head' },
-        el('div', { class: 'w-legend' }, ...PIC_ORDER.map(k => el('span', { class: 'w-st', 'data-st': k }, el('i', { 'aria-hidden': 'true' }), PIC_ST[k], el('b', {}, String(n[k]))))),
-        el('p', { class: 'w-note' }, `依最新工作換圖：${hrs(ACTIVE_MS)} 小時內有進展＝工作中（開會、指令卡住或手上 ${BUSY_CMDS} 件以上沒做完＝忙碌中），`
-          + `${hrs(ACTIVE_MS)}～${hrs(IDLE_MS)} 小時＝休息中，更久＝閒置中。`));
-      if (wall.firstChild && wall.firstChild.classList.contains('w-head')) wall.replaceChild(head, wall.firstChild); else wall.prepend(head);
-    }
+    const head = el('div', { class: 'w-head' },
+      el('div', { class: 'w-legend' }, ...PIC_ORDER.map(k => el('span', { class: 'w-st', 'data-st': k }, el('i', { 'aria-hidden': 'true' }), PIC_ST[k], el('b', {}, String(n[k]))))),
+      el('p', { class: 'w-note' }, `依最新工作換圖：${hrs(ACTIVE_MS)} 小時內有進展＝工作中（開會、指令卡住或手上 ${BUSY_CMDS} 件以上沒做完＝忙碌中），`
+        + `${hrs(ACTIVE_MS)}～${hrs(IDLE_MS)} 小時＝休息中，更久＝閒置中。`));
+    const old = wall.querySelector('.w-head');
+    if (!old) wall.prepend(head); else if (old.textContent !== head.textContent) wall.replaceChild(head, old);
     let grid = wall.querySelector('.w-grid'); if (!grid) { grid = el('div', { class: 'w-grid' }); wall.append(grid); }
-    if (!list.length) { cards.clear(); grid.replaceChildren(emptyState()); return; }
+    if (!list.length) { for (const c of cards.values()) if (vio) vio.unobserve(c.node); cards.clear(); grid.replaceChildren(emptyState()); return; }
     if (grid.querySelector('.empty')) grid.replaceChildren();
     const keep = new Set(list.map(a => a.key));
-    for (const [k, c] of cards) if (!keep.has(k)) { c.node.remove(); cards.delete(k); }
+    for (const [k, c] of cards) if (!keep.has(k)) { if (vio) vio.unobserve(c.node); c.node.remove(); cards.delete(k); }
     list.forEach((a, i) => {
+      const vid = isVideo(picExtOf(a));
       let c = cards.get(a.key);
+      if (c && c.vid !== vid) { if (vio) vio.unobserve(c.node); c.node.remove(); c = null; }
       if (!c) {
-        const img = el('img', { alt: '', decoding: 'async', draggable: 'false' }), cv = el('canvas', { 'aria-hidden': 'true' });
-        const node = el('button', { class: 'pcard', type: 'button', onclick: () => openDrawer(a.key) },
-          el('span', { class: 'p-img' }, img, cv, el('span', { class: 'p-ini', 'aria-hidden': 'true' }), el('span', { class: 'p-st' })),
-          el('span', { class: 'p-name' }, el('b'), el('span', { class: 'team' })),
-          el('span', { class: 'p-topic' }), el('span', { class: 'p-meta' }));
-        img.addEventListener('error', () => { node.classList.add('nopic'); });
-        img.addEventListener('load', () => { node.classList.remove('nopic'); });
-        c = { node, img, cv, seed: seeded(a.key)() * 10 }; cards.set(a.key, c);
+        const media = picMedia(vid), cv = el('canvas', { 'aria-hidden': 'true' });
+        const node = el('button', { class: 'fcard', type: 'button', 'data-key': a.key, onclick: () => openDrawer(a.key) },
+          el('span', { class: 'f-frame' }, media, cv, el('span', { class: 'f-ini', 'aria-hidden': 'true' }),
+            el('span', { class: 'f-tag' }, el('b'), el('i')), el('span', { class: 'f-when' })),
+          el('span', { class: 'f-work' }, el('b'), el('span')));
+        media.addEventListener('error', () => node.classList.add('nopic'));
+        media.addEventListener(vid ? 'loadeddata' : 'load', () => node.classList.remove('nopic'));
+        c = { node, media, cv, vid, seen: !vio, seed: seeded(a.key)() * 10 }; cards.set(a.key, c);
+        if (vio) vio.observe(node);
       }
       const st = a.picState || 'idle', q = s => c.node.querySelector(s);
-      c.st = st; c.node.dataset.st = st;
+      c.st = st; c.fx = !vid && hasFx(a); c.node.dataset.st = st;
       c.node.style.setProperty('--hue', a.team ? a.team.hue : 'var(--t5)');
       c.node.classList.toggle('fresh', freshSet.has(a.key));
+      c.node.classList.toggle('nofx', !c.fx);
       const url = picUrl(a, st);
-      if (!url) c.node.classList.add('nopic');
-      else if (c.img.getAttribute('src') !== url) c.img.src = url;
-      q('.p-ini').textContent = [...a.nick.replace(/^[小阿](?=.)/, '')][0] || '?';
-      q('.p-st').textContent = PIC_ST[st];
-      q('.p-name b').textContent = a.nick;
-      q('.p-name .team').textContent = a.team ? a.team.label : '未標示';
-      const work = a.meetMsg ? '開會：' + (a.lastSay && a.lastSay.meetingTitle || '') : a.act && a.act.ts ? a.act.topic : '還沒有紀錄';
-      q('.p-topic').textContent = work;
-      q('.p-meta').textContent = [a.act && a.act.ts ? rel(a.act.ts) : '', a.picWhy || (a.pending ? `待辦指令 ${a.pending}` : '')].filter(Boolean).join(' · ') || ' ';
-      c.node.setAttribute('aria-label', `${a.nick}，${a.team ? a.team.label : ''}，${PIC_ST[st]}${a.picWhy ? '（' + a.picWhy + '）' : ''}，最新：${work}。開啟紀錄與指令`);
+      if (!url) { c.node.classList.add('nopic'); if (c.media.getAttribute('src')) c.media.removeAttribute('src'); }
+      else if (c.media.getAttribute('src') !== url) { c.media.src = url; playCard(c); }
+      q('.f-ini').textContent = iniOf(a);
+      q('.f-tag b').textContent = a.nick;
+      q('.f-tag i').textContent = PIC_ST[st];
+      const when = a.meetMsg ? a.meetMsg.ts : a.act && a.act.ts ? a.act.ts : 0;
+      q('.f-when').textContent = (freshSet.has(a.key) ? 'NEW' + (when ? ' · ' : '') : '') + (when ? rel(when) : '');   // 這次打開後有新進展的人標 NEW
+      const [w1, w2] = workLine(a);
+      q('.f-work b').textContent = w1;
+      q('.f-work span').textContent = w2 ? ' ' + w2 : '';
+      const label = `${a.nick}（${a.team ? a.team.label : '未標示'}），${PIC_ST[st]}${a.picWhy ? '：' + a.picWhy : ''}${when ? '，' + rel(when) : ''}。最近：${w1}${w2 ? '，' + w2 : ''}`;
+      c.node.setAttribute('aria-label', label + '。開啟紀錄與指令');
+      c.node.title = label;
       if (grid.children[i] !== c.node) grid.insertBefore(c.node, grid.children[i] || null);
     });
   }
-  // 頭像上的小動畫（參考老師頁面的四態動畫重寫）：工作中＝螢幕光與往上飄的光點、閒置中＝雲與光暈、休息中＝檯燈、熱氣與 Zzz、忙碌中＝紙張亂飛、汗滴、驚嘆號。
-  // 只在「頭像」檢視看得到、分頁在前景時畫，每秒約 20 張；系統設定減少動態時只畫一張不動的。
-  const reduceMotion = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
+  // 靜態圖上的小動畫（參考老師頁面的四態動畫重寫）：工作中＝螢幕光與往上飄的光點、閒置中＝雲與光暈、休息中＝檯燈、熱氣與 Zzz、忙碌中＝紙張亂飛、汗滴、驚嘆號。
+  // 分頁在前景時畫，每秒約 20 張；系統設定減少動態時只畫一張不動的。動畫圖（gif、webp）與影片不疊。
   let wallOn = false, wallRaf = 0, wallLast = 0;
   function wallRun(on) {
     wallOn = on;
@@ -585,18 +532,20 @@
   function wallTick(now) {
     wallRaf = 0;
     if (!wallOn) return;
+    let any = false;
     if (!document.hidden && now - wallLast > 48) { wallLast = now; const t = reduceMotion ? 0 : now / 1000;
       for (const c of cards.values()) {
-        if (!c.node.isConnected || c.node.classList.contains('nopic')) continue;
+        if (!c.fx || !c.node.isConnected || c.node.classList.contains('nopic')) continue;
+        any = true;
         const w = c.cv.clientWidth; if (!w) continue;
         const px = Math.round(w * Math.min(2, devicePixelRatio || 1));
         if (c.cv.width !== px) { c.cv.width = px; c.cv.height = px; c.drawn = ''; }
         if (reduceMotion && c.drawn === c.st) continue;
         drawFx(c.cv.getContext('2d'), px, c.st, (t / 3.2 + c.seed) % 1, c.seed); c.drawn = c.st;
-      } }
-    if (!reduceMotion || [...cards.values()].some(c => c.drawn !== c.st)) wallRaf = requestAnimationFrame(wallTick);
+      } } else any = [...cards.values()].some(c => c.fx);
+    if (any && (!reduceMotion || [...cards.values()].some(c => c.fx && c.drawn !== c.st))) wallRaf = requestAnimationFrame(wallTick);
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && wallOn) wallRun(true); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && wallOn) wallRun(true); for (const c of cards.values()) playCard(c); });
   function drawFx(ctx, S, st, t, seed) {
     const k = S / 180, A = t * Math.PI * 2, TAU = Math.PI * 2;
     ctx.clearRect(0, 0, S, S); ctx.save(); ctx.scale(k, k);
@@ -692,6 +641,17 @@
       it.links.length ? el('div', { class: 'm-row' }, ...it.links.map(u => el('a', { class: 'r-link', href: u, target: '_blank', rel: 'noopener' }, host(u) + ' ↗'))) : null,
       it.turns.length > 1 ? el('p', { class: 'turns' }, it.turns.map(e => `${fmtFull.format(e.ts).slice(5)} ${STAGE_ZH[e.stage]}`).join(' → ')) : null);
   }
+  // 側欄標題的頭像：和方框同一張（影片也照樣播）；圖讀不到時換成一個字
+  function drawerPic(a) {
+    const ini = el('div', { class: 'avatar', 'aria-hidden': 'true' }, iniOf(a));
+    if (!a.pic) return ini;
+    const vid = isVideo(picExtOf(a)), m = picMedia(vid);
+    m.className = 'avatar pic'; m.dataset.st = a.picState; m.setAttribute('aria-hidden', 'true');
+    m.addEventListener('error', () => m.replaceWith(ini));
+    m.src = picUrl(a);
+    if (vid && !reduceMotion) { m.autoplay = true; m.play().catch(() => {}); }
+    return m;
+  }
   function renderDrawer(m) {
     const a = m.accounts.find(x => x.key === openAccount);
     const host = $('drawerHost');
@@ -745,12 +705,11 @@
       el('div', { class: 'scrim', onclick: closeDrawer }),
       el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dTitle', style: `--hue:${hue}` },
         el('div', { class: 'd-head', style: `--hue:${hue}` },
-          a.pic ? el('img', { class: 'avatar pic', 'data-st': a.picState, src: picUrl(a), alt: '', 'aria-hidden': 'true', onerror: e => { e.target.hidden = true; } })
-            : el('div', { class: 'avatar', 'aria-hidden': 'true' }, a.nick.charAt(0).toUpperCase()),
+          drawerPic(a),
           el('div', { class: 'd-title' },
             el('b', { class: 'nick', id: 'dTitle' }, a.nick),
             el('span', { class: 'email' }, a.account.startsWith('#') ? '公開精簡版不顯示 email' : a.account),
-            el('span', { class: 'sub' }, el('span', { class: 'team' }, a.team ? a.team.label : '未標示'), a.pic ? el('span', { class: 'p-tag', 'data-st': a.picState }, PIC_ST[a.picState] + (a.picWhy ? '・' + a.picWhy : '')) : null,
+            el('span', { class: 'sub' }, el('span', { class: 'team' }, a.team ? a.team.label : '未標示'), a.pic ? el('span', { class: 'st-tag', 'data-st': a.picState }, PIC_ST[a.picState] + (a.picWhy ? '・' + a.picWhy : '')) : null,
               a.total ? `共 ${a.total} 筆 · 近 7 天 ${a.week} 筆` : '還沒有紀錄'),
             a.role ? el('span', { class: 'sub' }, '負責：' + a.role) : null),
           el('div', { class: 'd-tools' }, manageBtn, closeBtn)),
@@ -1408,40 +1367,6 @@ ${rosterLines(me)}
   }
   // ---------- 老師待辦：等老師決定的事＋卡住、拖太久、逾期、資料不完整的事，集中在一個面板 ----------
   const ago = ts => { const d = Math.floor((Date.now() - ts) / 86400e3); return d >= 1 ? `${d} 天前` : rel(ts); };
-  // 交辦（2026-12-05）：代理人派給另一個代理人的指令，3D 辦公室播一次（離岸風場是無人機、桌上模型是指令卡飛過去）。
-  // 派的人：指令 from 是代理人；「會議 M… 主持人 email」是那位主持人；「會議 M…（老師核准）」算那場會議的主持人送的。老師直接下的指令不播。
-  const HAND_HOURS = 24;
-  function senderOf(c, m) {
-    const f = c.cmd.from;
-    if (f && typeof f === 'object') return f.team === 'HUMAN' || f.account === 'teacher' ? null : f;
-    const s = String(f || ''), mid = (/(M\d{12}[0-9a-z]{4})/i.exec(s) || [])[1] || c.cmd.source_meeting || '';
-    const q = mid && m.meetings.find(x => x.id === mid), host = q && q.agenda && q.agenda.host, by = /主持人\s*([^\s（）()]+@[^\s（）()]+)/.exec(s);
-    if (by) return { account: by[1], team: host && String(host.account || '').toLowerCase() === by[1].toLowerCase() ? host.team : '*' };
-    return /老師核准/.test(s) && host ? host : null;
-  }
-  function handoffsOf(m, shown) {
-    const out = [], since = Date.now() - HAND_HOURS * 3600e3;
-    for (const c of m.commands) {
-      if (!(c.cmd.ts > since) || c.view === 'cancelled') continue;
-      const sp = senderOf(c, m), from = sp && shown.find(a => isMe(sp, a)), to = from && shown.find(a => isMe(c.cmd.to, a));
-      if (to && from.key !== to.key) out.push({ id: c.id, from: from.key, to: to.key, title: c.cmd.title || '指令', ts: c.cmd.ts });
-    }
-    return out;
-  }
-  function todoLines(m) {   // 大螢幕「老師待辦」頁的內容（最多 7 行）
-    const t = m.todo, out = [];
-    for (const q of t.rulings) out.push(['待裁示', q.title]);
-    for (const c of t.approvals) out.push(['待核准', `${partyName(c.cmd.to)}：${c.cmd.title || c.id}`]);
-    for (const x of t.handbook) out.push(['手冊待核准', `《${x.d.title}》v${x.v.version}`]);
-    for (const d of t.dups) out.push(['可能重複', `${partyBare(d.a)}「${d.a.topic}」↔ ${partyBare(d.b)}`]);
-    for (const r of t.reqs) out.push(['會議請求', `${partyName(r.req.from)}：${r.req.title || ''}`]);
-    for (const r of t.projReqs) out.push(['專案請求', `${partyName(r.req.from)}：${r.req.title || ''}`]);
-    for (const c of t.blocked) out.push(['卡住', `${partyName(c.cmd.to)}：${c.cmd.title || c.id}`]);
-    for (const x of t.overdue) out.push(['會議逾期', x.title]);
-    for (const c of t.slow) out.push(['拖太久', `${partyName(c.cmd.to)}：${c.cmd.title || c.id}（${ago(c.cmd.ts)}）`]);
-    if (t.noTeam.length) out.push(['沒填 TEAM', `${t.noTeam.length} 筆工作紀錄要歸到正確的 TEAM`]);
-    return { n: t.n, lines: out.slice(0, 7), more: Math.max(0, out.length - 7) };
-  }
   function noTeamBox(m) {
     const groups = new Map(); for (const r of m.todo.noTeam) { if (!groups.has(r.account)) groups.set(r.account, []); groups.get(r.account).push(r); }
     return el('ul', { class: 'clist' }, ...[...groups.entries()].map(([acc, list]) => {
@@ -1549,14 +1474,6 @@ ${rosterLines(me)}
   }
   const HR = CFG.hr && CFG.hr.account ? { account: String(CFG.hr.account).trim().toLowerCase(), team: String(CFG.hr.team || '') } : null;
   const hrName = () => HR ? partyName(HR) : '還沒指定';
-  // 人資・培訓的螢幕：每份手冊目前的版本、等核准的新版、讀過的人數、最新公告、等整併的修訂提議（公開精簡版、舊版 Apps Script 不顯示）
-  function hrBoard(m) {
-    if (!m.hr.on) return null;
-    const hr = m.hr, n = m.accounts.length;
-    return { hr: hrName(), of: n, ann: hr.announcements.length ? hr.announcements[0].text : '', props: hr.proposals.filter(p => p.state === 'pending').length,
-      docs: hr.docs.map(d => ({ title: d.title, v: d.effective ? d.effective.version : 0, pending: d.pending.length ? d.pending[d.pending.length - 1].version : 0, required: d.required,
-        read: m.accounts.filter(a => readOf(hr, a.key, d) === 'ok').length })) };
-  }
   const day5 = s => { const t = typeof s === 'number' ? s : parseTime14(s); return isNaN(t) || !t ? '—' : fmtFull.format(t).slice(5, 10); };
   const hrNote = where => hrMsg && hrMsg.where === where ? el('p', { class: 'm-status ' + (hrMsg.bad ? 'bad' : 'ok'), 'aria-live': 'polite' }, hrMsg.text) : null;
   const RCPT_FMT = '【手冊回條】\n手冊：（doc 代號，例如 boss）\n版本：（數字）\n心得：（一句話：讀完之後我會怎麼做，50 字內）';
@@ -1987,7 +1904,7 @@ ${rosterLines(me)}
     else {
       const reqs = m.projReqs.filter(r => r.status === 'pending' || Date.now() - (r.decision ? r.decision.ts : r.req.ts) < 7 * 86400e3).slice(0, 8);
       body = el('div', {},
-        el('p', { class: 'hint' }, '專案是多人、長期的工作，底下掛指令與會議。成員做專案的工作時，3D 裡會走到這個專案的辦公室。'),
+        el('p', { class: 'hint' }, '專案是多人、長期的工作，底下掛指令與會議。成員做專案的工作時，工作紀錄要帶這個專案的編號。'),
         publicHint(),
         isAdmin ? null : loginHint('要建立專案或核准專案請求，'),
         reqs.length ? el('div', { class: 'sect' }, el('h2', {}, '專案請求', m.pendingProjReqs.length ? el('span', { class: 'badge' }, String(m.pendingProjReqs.length)) : null),
@@ -2015,7 +1932,7 @@ ${rosterLines(me)}
     const mt = m.meetings.find(x => x.id === P.meetingId);
     const max = Math.max(1, ...P.ranking.map(r => r.votes));
     const rank = el('ol', { class: 'p-rank' }, ...P.ranking.map(r => el('li', {},
-      el('span', { class: 'p-id' }, r.id), el('span', { class: 'p-name' }, r.name, r.inFloor ? el('span', { class: 'p-tag' }, '已在 3D') : null),
+      el('span', { class: 'p-id' }, r.id), el('span', { class: 'p-name' }, r.name),
       el('span', { class: 'p-bar', 'aria-hidden': 'true' }, el('i', { style: `width:${(r.votes / max * 100).toFixed(0)}%` })),
       el('b', { class: 'p-votes' }, r.votes + ' 票'))));
     const tiers = P.tiers.map(t => el('div', { class: 'sect' }, el('h2', {}, t.level),
@@ -2030,8 +1947,8 @@ ${rosterLines(me)}
           el('p', { class: 'r-content' }, P.summary),
           el('div', { class: 'sect' }, el('h2', {}, '投票結果'), rank),
           ...tiers,
-          el('div', { class: 'sect' }, el('h2', {}, '3D 辦公室'),
-            el('p', { class: 'hint' }, '會議室已升級為 B+ 會議／試播室（觸控大螢幕、1080p 試播投影、直立副螢幕、看板牆），北側新增 D 錄課棚（收音桌、直式拍攝位、ON AIR 燈）。A 辦公室升級已核准：每個座位雙螢幕＋電動升降桌（工作中的人會不時站起來），走廊兩端各一間隔音電話亭（視訊、電話類工作會去那裡）。')),
+          el('div', { class: 'sect' }, el('h2', {}, '後來'),
+            el('p', { class: 'hint' }, '這是 2026-11-03 的規劃紀錄：當時核准的 B+ 會議／試播室、D 錄課棚、A 辦公室升級都做進了 3D 辦公室。辦公室之後重做過幾次，2026-12-16 依老師意見整個拿掉（太吃效能、手機載入慢），改成每人一個頭像方框。')),
           el('div', { class: 'm-row' }, mt ? el('button', { class: 'btn sm', type: 'button', onclick: () => openMeetings(P.meetingId) }, '看會議紀錄（' + mt.msgs.length + ' 則發言）') : el('span', { class: 'hint' }, '會議紀錄：' + P.meetingId)))));
     if (!host.contains(document.activeElement)) closeBtn.focus();
   }

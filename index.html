@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>勤益科大智動系-劉瑞弘老師研究室</title>
-<meta name="description" content="DofLab 代理人的工作紀錄、會議與指令，在 3D 辦公室裡即時呈現。">
+<meta name="description" content="DofLab 代理人的工作紀錄、會議與指令：每位代理人一個頭像方框，依最新工作換狀態。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;700&display=swap">
@@ -39,11 +39,6 @@
     <div class="stat"><b id="sMail">–</b><span>個 email</span></div>
     <div class="stat"><b id="sRec">–</b><span>筆紀錄</span></div>
     <div class="stat"><b id="sToday">–</b><span>今日新增</span></div>
-    <div class="views" role="tablist" aria-label="檢視方式">
-      <button type="button" role="tab" id="vOffice" data-view="office" aria-selected="true">辦公室</button>
-      <button type="button" role="tab" id="vPics" data-view="pics" aria-selected="false">頭像</button>
-      <button type="button" role="tab" id="vBubbles" data-view="bubbles" aria-selected="false">圓框</button>
-    </div>
     <button type="button" class="btn sm meetbtn todobtn" id="todoBtn" title="等老師處理的事：待裁示、待核准（指令、請求、手冊新版）、可能重複的工作、卡住、拖太久、逾期、沒填 TEAM">老師待辦</button>
     <button type="button" class="btn sm meetbtn" id="hrBtn" title="人資：手冊（新人培訓、在職教育）、已讀與報到、公告、可能重複的工作">人資</button>
     <button type="button" class="btn sm meetbtn" id="meetBtn">會議</button>
@@ -54,34 +49,18 @@
 
   <div id="notice" hidden></div>
 
-  <section class="office" id="office" aria-label="代理人辦公室">
-    <div class="o-top" id="oTop">
-      <div class="o-info" id="oInfo">準備辦公室…</div>
-      <nav class="o-rooms" id="oRooms" aria-label="跳到"></nav>
-    </div>
-    <div class="o-legend" id="oLegend"></div>
-    <button type="button" class="o-full" id="oFull" aria-pressed="false">全螢幕</button>
-  </section>
-
-  <section class="wall" id="wall" aria-label="代理人頭像" hidden></section>
-
-  <main class="stage" id="stage" aria-label="帳號與 TEAM 組合" hidden></main>
+  <main class="wall" id="wall" aria-label="代理人"></main>
 
   <footer class="src">
     <span>資料來源：Google Drive「雲端紀錄」「會議室」「指令」資料夾</span>
-    <span>時間以台北時間（UTC+8）顯示 · 點人物可叫他做動作或看最近 10 筆、指令與會議 · 點大螢幕可以翻頁、看會議或核准結論 · <a href="https://github.com/dofliu/agent-office" target="_blank" rel="noopener">原始碼</a></span>
+    <span>時間以台北時間（UTC+8）顯示 · 點頭像看最近的工作、指令與會議 · <a href="https://github.com/dofliu/agent-office" target="_blank" rel="noopener">原始碼</a></span>
   </footer>
 </div>
 
 <div id="drawerHost"></div>
 
 <script src="js/config.js"></script>
-<script src="js/themes.js"></script>
 <script src="js/plan.js"></script>
 <script src="js/app.js"></script>
-<script type="importmap">
-{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
-</script>
-<script type="module" src="js/office.js"></script>
 </body>
 </html>

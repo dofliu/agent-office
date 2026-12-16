@@ -37,12 +37,17 @@ window.AGENT_OFFICE_CONFIG = {
   // 想微調配色，可以在這裡加 themes: { wind: { palette: { sea: '#2a7fb0' } } }（欄位見 js/wind.js 的 WDEF、js/table.js 的 TDEF）。
   theme: 'wind',
 
+  // （可省略）插畫頭像的資料夾，agents 的 pic 用；每人四張正方形圖：<pic>_working.jpg、<pic>_busy.jpg、<pic>_resting.jpg、<pic>_idle.jpg。
+  picDir: 'img/agents/',
+
   // （可省略）代理人暱稱與 3D 外觀，以 email＋TEAM 對應；沒列到的顯示 email 的 @ 前段。
   // look：hair 髮色、style 髮型（short / spiky / long / ponytail / lowtail / twintail / bun）、shirt 衣服顏色、
   //   skin 膚色、pants 褲子、shoes 鞋子、eyes 眼睛、brows 眉毛、glasses 眼鏡、badge 識別證（true 或顏色）、height 身高倍率（0.85～1.15）。
   //   另有 extra 配件（headband、mask、vest、cape、cloak、gourd、hairband）。全部可省略。
   // role（可省略）：主要工作，顯示在人物側欄「負責：…」。
   // abbr（可省略）：辦公室名牌的一字縮寫；沒寫就去掉開頭的「小」「阿」取第一個字，和前面的人重複就換下一個字。
+  // pic（可省略）：插畫頭像的代號（檔名開頭，圖放在 picDir）；有 pic 的人在「頭像」檢視、人物側欄、辦公室的頭像名牌用這組圖，
+  //   依最新工作換成工作中／忙碌中／休息中／閒置中。
   // keep: true（可省略）：不受離開規則（dismissDays）影響。
   // hide: true（可省略）：直接不顯示（和離開的人一樣，辦公室與名單都看不到）；拿掉就恢復。
   // ext: true（可省略）：其他 AI（ChatGPT、Gemini…），沒辦法自己寫 Drive，由管理者在看板代貼它的回覆；TEAM 寫平台名稱，見 docs/other-ai.md。

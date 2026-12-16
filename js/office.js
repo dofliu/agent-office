@@ -29,8 +29,11 @@ const STATES = {
   idle:    { label: '閒置',   tok: '--s-idle' }
 };
 const ORDER = ['work', 'meet', 'call', 'present', 'record', 'train', 'patrol', 'rest', 'idle'];
-// 名牌（2026-12-13 老師要小一點、可以只用一個字）：abbr 一字圓章（拉近看自動換成全名）、full 全名、off 隱藏；存在 cloudlog.names（舊的 '1' = 顯示 → 一字）
-const NAME_MODES = ['abbr', 'full', 'off'], NAME_TEXT = { abbr: '名牌：一字', full: '名牌：全名', off: '名牌：隱藏' };
+// 名牌（2026-12-13 老師要小一點、可以只用一個字）：abbr 一字圓章（拉近看自動換成全名）、full 全名、off 隱藏；
+// 2026-12-15 試用 pic 頭像：config.js 有 pic 的人頭上是老師做的插畫頭像（依狀態換圖，拉近看加名字），沒有 pic 的人照舊一字圓章。
+// 存在 cloudlog.tags（舊的 cloudlog.names：'0' 隱藏、'full' 全名照舊，其他改用新的預設）
+const HAS_PIC = (CFG.agents || []).some(a => a && a.pic && !a.hide), PIC_DIR = String(CFG.picDir || 'img/agents/').replace(/\/?$/, '/');
+const NAME_MODES = [...(HAS_PIC ? ['pic'] : []), 'abbr', 'full', 'off'], NAME_TEXT = { pic: '名牌：頭像', abbr: '名牌：一字', full: '名牌：全名', off: '名牌：隱藏' };
 let nameMode = 'abbr', showNames = true, slowHint = false, nameFull = false;
 // 一字縮寫：config.js 的 agents[].abbr；沒寫就去掉開頭的「小」「阿」取第一個字，和前面的人重複就換下一個字
 const ABBR = (() => { const out = new Map(), used = new Set(), list = (CFG.agents || []).filter(a => a.nick && !a.hide);
@@ -51,7 +54,8 @@ let themeName = THEME_LIST[0] || THEME_NAMES[0];
 try { const q = /[?&]theme=([\w-]+)/.exec(location.search), s = localStorage.getItem('cloudlog.look'); themeName = (q && q[1]) || (THEME_LIST.includes(s) ? s : '') || CFG.theme || themeName; } catch { themeName = CFG.theme || themeName; }
 if (!THEME_NAMES.includes(themeName)) themeName = THEME_NAMES.includes(CFG.theme) ? CFG.theme : THEME_LIST[0] || THEME_NAMES[0];   // 舊的風格名稱（default、night、tower…）已取消
 let T = mergeTheme(THEME_BASE, THEMES[themeName] || {}), U = T.ui;   // T = 目前的風格，U = 螢幕畫面的配色
-try { const v = localStorage.getItem('cloudlog.names'); nameMode = v === '0' ? 'off' : NAME_MODES.includes(v) ? v : 'abbr'; } catch {}
+nameMode = NAME_MODES[0];
+try { const v = localStorage.getItem('cloudlog.tags'), old = localStorage.getItem('cloudlog.names'); nameMode = NAME_MODES.includes(v) ? v : old === '0' ? 'off' : old === 'full' ? 'full' : NAME_MODES[0]; } catch {}
 showNames = nameMode !== 'off';
 // 地面（2026-12-13 老師要可以直接換成白色或淺色）：scene 場景原本的（海面、木桌面）、light 淺色、white 白色；存在 cloudlog.ground
 const GROUND_MODES = ['scene', 'light', 'white'], GROUND_TEXT = { light: '淺色', white: '白色' };
@@ -753,8 +757,56 @@ function makeLabel() {
     ctx.fillStyle = '#0b141c'; ctx.textBaseline = 'middle'; ctx.fillText(name, x0 + 44, 30);
     ctx.globalAlpha = 1; tex.needsUpdate = true;
   }
-  const out = { spr, set, frac: .5 }; return out;
+  const out = { spr, set, frac: .5, hf: .8 }; return out;
 }
+// 頭像名牌（2026-12-15 試用）：TEAM 顏色的框裡放插畫頭像（依狀態換圖），右上角狀態點，拉近看底下加名字；閒置的人半透明。
+const PIC_W = 192, PIC_H = 212, picCache = new Map();   // 網址 -> { img, ok, wait: [重畫的函式] }
+function picImage(url, redraw) {
+  let e = picCache.get(url);
+  if (!e) { e = { img: new Image(), ok: false, bad: false, wait: [] }; picCache.set(url, e);
+    e.img.onload = () => { e.ok = true; const w = e.wait; e.wait = []; w.forEach(f => f()); };
+    e.img.onerror = () => { e.bad = true; const w = e.wait; e.wait = []; w.forEach(f => f()); };
+    e.img.src = url; }
+  if (!e.ok && !e.bad && !e.wait.includes(redraw)) e.wait.push(redraw);
+  return e;
+}
+function makePic() {
+  const cv = document.createElement('canvas'); cv.width = PIC_W; cv.height = PIC_H;
+  const ctx = cv.getContext('2d'), tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;   // 縮小顯示時不要被 mipmap 糊掉
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false }));
+  spr.renderOrder = 10; spr.center.set(.5, 0); spr.visible = false;
+  let sig = '', last = null;
+  const out = { spr, ready: false, frac: 184 / PIC_W, hf: .9, aspect: PIC_H / PIC_W };
+  const redraw = () => { sig = ''; if (last) out.set(last); };
+  out.set = d => {
+    last = d; const pic = picImage(d.url, redraw); out.ready = pic.ok;
+    const s = JSON.stringify([d.url, pic.ok, d.name, d.full, d.teamColor, d.stateColor, d.faded]); if (s === sig) return; sig = s;
+    ctx.clearRect(0, 0, PIC_W, PIC_H); if (!pic.ok) return;
+    ctx.globalAlpha = d.faded ? .6 : 1;
+    ctx.fillStyle = d.teamColor; ctx.beginPath(); ctx.roundRect(4, 4, 184, 184, 24); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(80, 186); ctx.lineTo(96, 206); ctx.lineTo(112, 186); ctx.fill();
+    ctx.save(); ctx.beginPath(); ctx.roundRect(12, 12, 168, 168, 17); ctx.clip();
+    ctx.drawImage(pic.img, 12, 12, 168, 168);
+    if (d.full) {   // 拉近看：底下一條名字
+      ctx.fillStyle = 'rgba(10,19,27,.72)'; ctx.fillRect(12, 142, 168, 38);
+      ctx.fillStyle = '#ffffff'; ctx.font = `700 25px ${F}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      let name = d.name; while (name.length > 1 && ctx.measureText(name).width > 156) name = name.slice(0, -1);
+      ctx.fillText(name === d.name ? name : name + '…', 96, 162); }
+    ctx.restore();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.beginPath(); ctx.roundRect(12, 12, 168, 168, 17); ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(170, 22, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = d.stateColor; ctx.beginPath(); ctx.arc(170, 22, 12, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1; tex.needsUpdate = true;
+  };
+  return out;
+}
+// 頭像的四種狀態：app.js 依最新工作算好（g.picState）；沒有就從辦公室的狀態推
+const PIC_OF = { work: 'working', call: 'working', record: 'working', present: 'working', patrol: 'working', train: 'working', meet: 'busy', rest: 'resting', idle: 'idle' };
+const picUrlOf = (g, mode) => g.pic ? PIC_DIR + encodeURIComponent(g.pic) + '_' + (g.picState || PIC_OF[mode] || 'working') + '.jpg' : '';
+const usePic = ag => nameMode === 'pic' && !!ag.pic && ag.pic.ready;
+const tagOf = ag => usePic(ag) ? ag.pic : ag.label;   // 現在看得到的名牌
+function dropTags(ag) { scene.remove(ag.label.spr); scene.remove(ag.bubble.spr); if (ag.pic) scene.remove(ag.pic.spr); }
 // Speech bubble (screen-space, like the name tag) for short lines: greetings, device sounds, what someone is doing.
 function makeBubble() {
   const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
@@ -921,6 +973,9 @@ function upsert(g, i) {
   ag.labelData = { team: g.team ? g.team.label : '—', teamColor: color, name: nickOf(g), abbr: abbrOf(g), state: STATES[mode].label,
     stateColor: css(STATES[mode].tok) || '#ccc', topic, faded: mode === 'idle' };
   ag.label.set({ ...ag.labelData, full: nameFull });
+  ag.labelData.url = picUrlOf(g, mode);
+  if (ag.labelData.url) { if (!ag.pic) { ag.pic = makePic(); scene.add(ag.pic.spr); } ag.pic.set({ ...ag.labelData, full: nameFull }); }
+  else if (ag.pic) { scene.remove(ag.pic.spr); ag.pic = null; }
   const desk = deskFor(ag), scr = floor.screens.get(desk.id); if (scr) scr.agent = ag;
 }
 function relabelAll() { if (floor || lastGroups.length) update(lastGroups, lastOpts); }
@@ -933,7 +988,7 @@ function update(groups, opts = {}) {
   const sig = JSON.stringify([who, themeName, SCENES[T.scene].portrait ? aspect < 1 : 0]);
   if (sig !== layoutSig || !floor) {
     layoutSig = sig;
-    for (const ag of agents.values()) { scene.remove(ag.p.g); scene.remove(ag.label.spr); scene.remove(ag.bubble.spr); }
+    for (const ag of agents.values()) { scene.remove(ag.p.g); dropTags(ag); }
     closeMenu();
     agents.clear(); deskOf.clear(); held.clear(); firstPlacement = true;
     buildFloor(groups);
@@ -943,7 +998,7 @@ function update(groups, opts = {}) {
   if (plan && plan !== [...deskOf.entries()].map(([k, a]) => k + a.id).join()) for (const ag of agents.values()) if (!ag.ov && ag.target && /:seat/.test(ag.target.id)) goTo(ag, targetFor(ag));   // seating changed
   assignMeetRooms();
   const keep = new Set(groups.map(g => g.key));
-  for (const [k, ag] of agents) if (!keep.has(k)) { scene.remove(ag.p.g); scene.remove(ag.label.spr); scene.remove(ag.bubble.spr); dropBoat(ag); release(k); agents.delete(k); }
+  for (const [k, ag] of agents) if (!keep.has(k)) { scene.remove(ag.p.g); dropTags(ag); dropBoat(ag); release(k); agents.delete(k); }
   for (const scr of floor.screens.values()) scr.agent = null;
   groups.forEach((g, i) => upsert(g, i));
   for (const scr of floor.screens.values()) if (!scr.agent && scr.sig !== 'off') drawOff(scr);
@@ -976,8 +1031,8 @@ function renderLegend() {
   const rv = document.createElement('button'); rv.type = 'button'; rv.textContent = '重設視角'; rv.onclick = () => { if (floor) { closeMenu(); viewAz = null; fit(true); } }; legend.append(rv);
   const ro = document.createElement('button'); ro.type = 'button'; ro.textContent = '旋轉 45°'; ro.title = '從另一個角度看（也可以按住右鍵或用兩指旋轉）';
   ro.onclick = () => { if (floor) { closeMenu(); rotateView(1); } }; legend.append(ro);
-  const t = document.createElement('button'); t.type = 'button'; t.textContent = NAME_TEXT[nameMode]; t.title = '名牌：一字（拉近看自動換成全名）→ 全名 → 隱藏';
-  t.onclick = () => { nameMode = NAME_MODES[(NAME_MODES.indexOf(nameMode) + 1) % NAME_MODES.length]; showNames = nameMode !== 'off'; try { localStorage.setItem('cloudlog.names', nameMode); } catch {} renderLegend(); };
+  const t = document.createElement('button'); t.type = 'button'; t.textContent = NAME_TEXT[nameMode]; t.title = (HAS_PIC ? '名牌：頭像（插畫，依狀態換圖）→ ' : '名牌：') + '一字（拉近看自動換成全名）→ 全名 → 隱藏';
+  t.onclick = () => { nameMode = NAME_MODES[(NAME_MODES.indexOf(nameMode) + 1) % NAME_MODES.length]; showNames = nameMode !== 'off'; try { localStorage.setItem('cloudlog.tags', nameMode); } catch {} renderLegend(); };
   legend.append(t);
   const lt = document.createElement('button'); lt.type = 'button'; lt.textContent = LITE ? '一般畫質' : (slowHint ? '畫面慢？試試輕量模式' : '輕量模式');
   lt.title = '輕量模式：降低解析度與更新頻率、不畫影子，較慢的電腦也順暢'; if (slowHint && !LITE) lt.classList.add('hot');
@@ -1204,16 +1259,19 @@ renderer.setAnimationLoop(() => {
   if (t - (floor.scrT || 0) > (LITE ? 2 : .5)) { floor.scrT = t; for (const scr of floor.screens.values()) if (scr.agent) drawScreen(scr, scr.agent, t); drawBig(); drawBoards(); }
   if (floor.todo) { const s = 62 * pxWorld(); floor.todo.spr.scale.set(s, s / 4, 1); floor.todo.spr.visible = showNames; }
   // 一字名牌拉近看（每公尺超過 48 像素）自動換成全名，拉遠（低於 40）換回來
-  const ppm = 1 / pxWorld(), full = nameMode === 'full' || (nameMode === 'abbr' && (nameFull ? ppm > 40 : ppm > 48));
-  if (full !== nameFull) { nameFull = full; for (const ag of agents.values()) if (ag.labelData) ag.label.set({ ...ag.labelData, full }); }
+  const ppm = 1 / pxWorld(), full = nameMode === 'full' || ((nameMode === 'abbr' || nameMode === 'pic') && (nameFull ? ppm > 40 : ppm > 48));
+  if (full !== nameFull) { nameFull = full; for (const ag of agents.values()) if (ag.labelData) { ag.label.set({ ...ag.labelData, full }); if (ag.pic) ag.pic.set({ ...ag.labelData, full }); } }
+  const picPx = Math.max(aspect < 1 ? 38 : 44, Math.min(aspect < 1 ? 100 : 128, ppm * 1.5)) * pxWorld();   // 頭像名牌的寬度：拉近會跟著變大一點
   for (const ag of agents.values()) {
     animate(ag, dt, t);
     const gp = ag.p.g.position;
-    ag.label.spr.visible = showNames;
+    const pic = usePic(ag);
+    ag.label.spr.visible = showNames && !pic;
     ag.label.spr.position.set(gp.x, 1.42 * (ag.p.height || 1) + gp.y + (ag.labelDy || 0), gp.z);
     const s = (aspect < 1 ? 84 : 94) * pxWorld(); ag.label.spr.scale.set(s, s / 4, 1);
+    if (ag.pic) { ag.pic.spr.visible = showNames && pic; ag.pic.spr.position.copy(ag.label.spr.position); ag.pic.spr.scale.set(picPx, picPx * ag.pic.aspect, 1); }
     const bb = ag.bubble; if (bb.spr.visible && t > bb.until) bb.spr.visible = false;
-    if (bb.spr.visible) { bb.spr.position.copy(ag.label.spr.position); bb.spr.center.y = showNames ? -.75 : 0; bb.spr.scale.set(s * 2, s * 2 * 96 / 512, 1); }
+    if (bb.spr.visible) { bb.spr.position.copy(ag.label.spr.position); bb.spr.center.y = !showNames ? 0 : pic ? -(picPx * ag.pic.aspect * .92) / (s * 2 * 96 / 512) : -.75; bb.spr.scale.set(s * 2, s * 2 * 96 / 512, 1); }
   }
   stepHandoffs(t); stepCourier(t);
   declutter(dt);
@@ -1229,8 +1287,8 @@ function declutter(dt) {
   if (!showNames) return;
   const h = box.clientHeight, w = box.clientWidth, list = [];
   for (const ag of agents.values()) {
-    const sp = ag.label.spr; _v.copy(sp.position); _v.y -= ag.labelDy || 0; _v.project(camera);
-    list.push({ ag, x: (_v.x + 1) / 2 * w, y: (1 - _v.y) / 2 * h, w: sp.scale.x / pxWorld() * ag.label.frac + 4, h: sp.scale.y / pxWorld() * .8 });
+    const tg = tagOf(ag), sp = tg.spr; _v.copy(sp.position); _v.y -= ag.labelDy || 0; _v.project(camera);
+    list.push({ ag, x: (_v.x + 1) / 2 * w, y: (1 - _v.y) / 2 * h, w: sp.scale.x / pxWorld() * tg.frac + 4, h: sp.scale.y / pxWorld() * tg.hf });
   }
   list.sort((a, b) => b.y - a.y || a.x - b.x);
   const placed = [], k = pxWorld() / Math.max(.2, Math.cos(camAngles().el));
@@ -1430,7 +1488,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   const r = renderer.domElement.getBoundingClientRect();
   ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const targets = [...agents.values()].flatMap(ag => [ag.p.g, ...(showNames ? [ag.label.spr] : [])]);
+  const targets = [...agents.values()].flatMap(ag => [ag.p.g, ...(showNames ? [tagOf(ag).spr] : [])]);
   targets.push(floor.big.mesh);
   for (const scr of floor.screens.values()) targets.push(...scr.holders);
   for (const b of floor.boards) targets.push(b.mesh);
@@ -1443,7 +1501,7 @@ renderer.domElement.addEventListener('pointerup', e => {
     if ((o = tagged('board'))) { boardMenu(floor.boards.find(b => b.id === o.userData.board)); return; }
     if (tagged('todo')) { todoMenu(); return; }
     o = tagged('key');
-    const key = o ? o.userData.key : [...agents.values()].find(ag => ag.label.spr === hit.object)?.key;
+    const key = o ? o.userData.key : [...agents.values()].find(ag => ag.label.spr === hit.object || (ag.pic && ag.pic.spr === hit.object))?.key;
     const ag = key && agents.get(key);
     if (ag) { focusPoint(ag.p.g.position.clone().setY(1), 8); personMenu(ag); return; }
     if ((o = tagged('deskScreen'))) { deskScreenMenu(o.userData.deskScreen); return; }

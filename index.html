@@ -41,6 +41,7 @@
     <div class="stat"><b id="sToday">–</b><span>今日新增</span></div>
     <div class="views" role="tablist" aria-label="檢視方式">
       <button type="button" role="tab" id="vOffice" data-view="office" aria-selected="true">辦公室</button>
+      <button type="button" role="tab" id="vPics" data-view="pics" aria-selected="false">頭像</button>
       <button type="button" role="tab" id="vBubbles" data-view="bubbles" aria-selected="false">圓框</button>
     </div>
     <button type="button" class="btn sm meetbtn todobtn" id="todoBtn" title="等老師處理的事：待裁示、待核准（指令、請求、手冊新版）、可能重複的工作、卡住、拖太久、逾期、沒填 TEAM">老師待辦</button>
@@ -61,6 +62,8 @@
     <div class="o-legend" id="oLegend"></div>
     <button type="button" class="o-full" id="oFull" aria-pressed="false">全螢幕</button>
   </section>
+
+  <section class="wall" id="wall" aria-label="代理人頭像" hidden></section>
 
   <main class="stage" id="stage" aria-label="帳號與 TEAM 組合" hidden></main>
 

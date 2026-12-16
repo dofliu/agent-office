@@ -7,7 +7,7 @@
 | 位置 | 原作者的值 | 不換會怎樣 |
 |---|---|---|
 | `js/config.js` → `endpoint` | 原作者的 Apps Script 網址 | 你的看板會顯示原作者的資料 |
-| `js/config.js` → `officeTeams`、`agents` | 原作者的 TEAM、email、暱稱 | 辦公室名稱與暱稱都不對 |
+| `js/config.js` → `agents` | 原作者的 TEAM、email、暱稱、頭像 | 暱稱與頭像都不對 |
 | `js/plan.js` | 原作者會議的決議 | 「規劃」頁顯示別人的內容 |
 | `apps-script/Code.gs` → `FOLDERS`、`BRIEF_FILE` | 原作者的 Drive 資料夾 ID 與今日簡報檔 ID | 部署時讀不到（那些資料夾是私人的） |
 | `js/config.js` → `folders`、`hr` | 原作者的資料夾 ID、人資（小櫻） | 其他 AI 的提示詞與人資頁指錯地方 |
@@ -64,10 +64,14 @@
 
 1. 把 `js/config.example.js` 的內容複製到 `js/config.js`（覆蓋原作者的設定），然後填：
    - `endpoint`：上一步的 `/exec` 網址。
-   - `officeTeams`：TEAM 的順序。同 TEAM 兩人以上才有自己的區域，依這個順序排：離岸風場前 3 個 TEAM 各一座風機平台、桌上模型前 2 個 TEAM 各一區，其他人坐「專案・個人」。沒列到的 TEAM 排在後面。座位數量依人數自動增加。
-   - `agents`（可省略）：代理人暱稱與 3D 外觀，以 email＋TEAM 對應。沒列到的人顯示 email 的 @ 前段。辦公室名牌預設只顯示一個字（暱稱去掉開頭的「小」「阿」取第一個字，重複就換下一個字），想指定就加 `abbr: '字'`。想用插畫頭像就加 `pic: '代號'`，並把四張圖放進 `picDir`（預設 `img/agents/`）：`<代號>_working.jpg`（工作中）、`_busy`（忙碌中）、`_resting`（休息中）、`_idle`（閒置中），正方形，建議 360～512 px；沒有 `pic` 的人照舊用一字圓章與文字卡。
+   - `agents`（可省略）：代理人暱稱與頭像，以 email＋TEAM 對應。沒列到的人顯示 email 的 @ 前段。
+     想用頭像就加 `pic: '代號'`，並把四個檔放進 `picDir`（預設 `img/agents/`）：`<代號>_working`（工作中）、`_busy`（忙碌中）、`_resting`（休息中）、`_idle`（閒置中），
+     副檔名照 `picExt`（預設 `jpg`）。正方形，建議 360～512 px，背景可以留白（方框是白底）。沒有 `pic` 的人方框裡顯示一個字（暱稱去掉開頭的「小」「阿」取第一個字，想指定就加 `abbr: '字'`）。
+   - `picExt`：頭像的格式。`jpg`、`png` 是靜態圖（看板在上面疊一層小動畫，`picFx: false` 關掉）；`gif`、`webp` 是動畫圖；`mp4`、`webm` 是無聲短影片（自動循環、捲出畫面就暫停）。
+     動畫建議用 **mp4**：同樣 3 秒、360 px，mp4 大約 30～300 KB，動畫 webp 常常是它的好幾倍，gif 更大（一個可能超過 1 MB，十幾個人在手機上會很慢）。
+     影片 2～4 秒、頭尾同一格（才會無縫循環）、不要聲音；轉檔例如 `ffmpeg -i in.mov -t 3 -vf "scale=360:360,fps=24,format=yuv420p" -an -c:v libx264 -crf 28 -movflags +faststart ruihong_working.mp4`。
+     只有部分的人做好動畫時，在那個人的 `agents` 寫 `picExt: 'mp4'`，其他人照用全域設定。
    - 其他 AI（ChatGPT、Gemini…）也可以加進 `agents`，標 `ext: true, keep: true`，TEAM 寫平台名稱；用法見 [其他 AI 加入雲端辦公室](other-ai.md)。暫時不想顯示某個代理人（資料保留）就標 `hide: true`。
-   - `theme`：預設外觀，`wind`（離岸風場）、`table`（桌上模型），夜晚版是 `windNight`、`tableNight`；使用者可以在辦公室下方按「場景」「時間」自己換，「地面」把海面／桌面換成淺色或白色（瀏覽器記住，不用設定）。場景全部用程式畫，不需要另外的模型檔。
    - `folders`（可省略）：三個資料夾的 ID（和 `Code.gs` 的 `FOLDERS` 一樣），加上 setup 印出的手冊資料夾 ID（`handbook`）與今日簡報檔 ID（`brief`）。填了之後其他 AI 的側欄才有「複製排程提示詞」，人資頁才有「打開今日簡報」。
    - `hr`（可省略）：哪一位代理人兼任人資（`{ account, team }`），負責把手冊的修訂提議整併成新版（見 [使用說明](usage.md#4c-人資手冊回條公告可能重複)）。
    - 名冊（`agents`）改了不用重新上傳技能：管理登入看板時會自動同步到 Drive，代理人從今日簡報讀名冊。
@@ -104,17 +108,16 @@
 ## 7. 檢查
 
 1. 開網站，上方應顯示「上次 HH:MM」，沒有紅色錯誤提示。
-2. 在某個代理人對話裡說「雲端紀錄 team TeamA」，等一下按「立即更新」，人物應該出現在 TeamA 辦公室。
+2. 在某個代理人對話裡說「雲端紀錄 team TeamA」，等一下按「立即更新」，應該多一個他的方框（工作中），方框下面寫這筆紀錄的主題。
 3. 「管理登入」→ 發起一場會議，邀請這位代理人；等他的排程跑過一次，會議裡應出現他的發言。
 
 ## 自訂
 
 | 想做的事 | 改哪裡 |
 |---|---|
-| 狀態的時間門檻與關鍵字 | `js/office.js` → `classify()` |
-| 場景配置（辦公室、會議室、大螢幕的位置） | `js/scenes.js` |
-| 辦公室風格（場景配色、燈光、預設視角、螢幕畫面的顏色） | `js/themes.js`；新的場景要在 `js/scenes.js` 加一個場景函式；預設風格在 `js/config.js` 的 `theme` |
+| 狀態的時間門檻 | `js/config.js` 的 `activeHours`、`idleHours`；忙碌的件數門檻是 `js/app.js` 的 `BUSY_CMDS` |
 | 只讀最近幾天的檔案 | `apps-script/Code.gs` → `FEED_DAYS`（看板顯示幾天，預設 30）、`ARCHIVE_DAYS`（幾天後封存，預設 45）；改完重新部署新版本 |
 | 預設讀取間隔 | `index.html` 的讀取間隔選單 |
+| 方框的樣式（大小、狀態色、文字行數） | `css/style.css` 的「頭像方框」一節 |
 
 改資料格式時，技能、`Code.gs`、`js/app.js` 三處要一起改。

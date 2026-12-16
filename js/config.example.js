@@ -12,12 +12,8 @@ window.AGENT_OFFICE_CONFIG = {
   // 管理者登入看板時，名冊（agents）與人資會自動同步到雲端，今日簡報照它列名冊與人資。
   hr: { account: '', team: '' },
 
-  // 辦公室的 TEAM 順序：兩人以上的 TEAM 依這個順序有自己的區（離岸風場前 3 個各一座風機平台、桌上模型前 2 個各一區），
-  // 其他人坐「專案・個人」；沒列到的 TEAM 排在後面。
-  officeTeams: ['TeamA', 'TeamB'],
-
-  // 3D 人物狀態：最新一筆工作（工作紀錄、指令回報或會議發言）在 activeHours 小時內 → 坐在座位工作，螢幕顯示那筆工作；
-  // activeHours～idleHours 小時 → 休息（多半在座位，偶爾去散步、坐階梯或長椅）；超過 idleHours → 閒置。
+  // 頭像狀態：最新一筆工作（工作紀錄、指令回報或會議發言）在 activeHours 小時內 → 工作中（其中開會、指令卡住、手上 3 件以上沒做完 → 忙碌中）；
+  // activeHours～idleHours 小時 → 休息中；超過 idleHours → 閒置中。
   activeHours: 2,
   idleHours: 6,
 
@@ -25,34 +21,21 @@ window.AGENT_OFFICE_CONFIG = {
   // agents 裡標 keep: true 的人不受這個規則影響（例如只在有指令時才工作的代理人）。
   dismissDays: 14,
 
-  // 辦公室外觀，預設用哪一個寫在這裡；使用者在辦公室下方按「場景」「時間」可以自己切換，瀏覽器會記住。只改外觀，會議、指令等功能不變。
-  //   'wind' 離岸風場（js/wind.js）：前 3 個有兩人以上的 TEAM 各一座風機平台，其他人坐「專案・個人」平台，ext 代理人坐「夥伴 AI」平台
-  //     （座位＝人數＋1，一座最多 6 席，多了就分成兩座）；中間的變電站是會議甲板（大螢幕、大小兩張會議桌）；南邊的運維母船有老師的位子
-  //     （桌上的文件夾＝老師待辦）、人資・培訓、咖啡角。換平台的人搭交通船，交辦由無人機送。
-  //   'table' 桌上模型（js/table.js）：老師桌上的一盤六角格模型，前 2 個有兩人以上的 TEAM 各一區，其他人坐「專案・個人」區、
-  //     ext 代理人坐「夥伴 AI」區；中間兩張圓會議桌，南邊人資・培訓與咖啡角，北邊的平板是大螢幕，盤子旁的黃色指令卡＝老師待辦，
-  //     交辦是一張指令卡飛過去。
-  //   兩個都有夜晚版 'windNight'、'tableNight'。人資的座位在培訓區（hr 設定的人）。
-  // 辦公室下方的「地面」按鈕可以把海面／桌面換成淺色或白色，上方的按鈕列可以直接飛到某一區（使用者的瀏覽器會記住地面）。
-  // 想微調配色，可以在這裡加 themes: { wind: { palette: { sea: '#2a7fb0' } } }（欄位見 js/wind.js 的 WDEF、js/table.js 的 TDEF）。
-  theme: 'wind',
-
-  // （可省略）插畫頭像的資料夾，agents 的 pic 用；每人四張正方形圖：<pic>_working.jpg、<pic>_busy.jpg、<pic>_resting.jpg、<pic>_idle.jpg。
+  // （可省略）頭像：每位代理人一個方框，依最新工作換成四種狀態的圖。圖放在 picDir，檔名是 <pic>_<狀態>.<picExt>：
+  //   <pic>_working（工作中）、<pic>_busy（忙碌中）、<pic>_resting（休息中）、<pic>_idle（閒置中），正方形，建議 360～512 像素。
+  // picExt：jpg、png 是靜態圖（上面疊一層小動畫，picFx: false 關掉）；gif、webp 是動畫圖；mp4、webm 是短影片（無聲、循環，建議 2～4 秒、每個 300 KB 以內）。
   picDir: 'img/agents/',
+  picExt: 'jpg',
 
-  // （可省略）代理人暱稱與 3D 外觀，以 email＋TEAM 對應；沒列到的顯示 email 的 @ 前段。
-  // look：hair 髮色、style 髮型（short / spiky / long / ponytail / lowtail / twintail / bun）、shirt 衣服顏色、
-  //   skin 膚色、pants 褲子、shoes 鞋子、eyes 眼睛、brows 眉毛、glasses 眼鏡、badge 識別證（true 或顏色）、height 身高倍率（0.85～1.15）。
-  //   另有 extra 配件（headband、mask、vest、cape、cloak、gourd、hairband）。全部可省略。
+  // （可省略）代理人暱稱，以 email＋TEAM 對應；沒列到的顯示 email 的 @ 前段。
   // role（可省略）：主要工作，顯示在人物側欄「負責：…」。
-  // abbr（可省略）：辦公室名牌的一字縮寫；沒寫就去掉開頭的「小」「阿」取第一個字，和前面的人重複就換下一個字。
-  // pic（可省略）：插畫頭像的代號（檔名開頭，圖放在 picDir）；有 pic 的人在「頭像」檢視、人物側欄、辦公室的頭像名牌用這組圖，
-  //   依最新工作換成工作中／忙碌中／休息中／閒置中。
+  // abbr（可省略）：沒有頭像時方框裡顯示的一個字；沒寫就去掉開頭的「小」「阿」取第一個字。
+  // pic（可省略）：頭像檔名的開頭（見上面 picDir）；picExt（可省略）：這個人用不同的副檔名（例如只有他做好了 mp4 動畫）。沒有 pic 就顯示一個字。
   // keep: true（可省略）：不受離開規則（dismissDays）影響。
-  // hide: true（可省略）：直接不顯示（和離開的人一樣，辦公室與名單都看不到）；拿掉就恢復。
+  // hide: true（可省略）：直接不顯示（和離開的人一樣，頭像方框與名單都看不到）；拿掉就恢復。
   // ext: true（可省略）：其他 AI（ChatGPT、Gemini…），沒辦法自己寫 Drive，由管理者在看板代貼它的回覆；TEAM 寫平台名稱，見 docs/other-ai.md。
   agents: [
-    // { account: 'someone@example.com', team: 'TeamA', nick: '小明', role: '論文撰寫', look: { hair: '#2b2b2b', style: 'short', shirt: '#2f6fa8', badge: true } },
-    // { account: 'someone@example.com', team: 'ChatGPT', nick: '小華', ext: true, keep: true, role: '資料整理', look: { shirt: '#10a37f' } }
+    // { account: 'someone@example.com', team: 'TeamA', nick: '小明', pic: 'ming', role: '論文撰寫' },
+    // { account: 'someone@example.com', team: 'ChatGPT', nick: '小華', ext: true, keep: true, role: '資料整理' }
   ]
 };

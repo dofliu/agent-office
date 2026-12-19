@@ -21,18 +21,18 @@ window.AGENT_OFFICE_CONFIG = {
   // agents 裡標 keep: true 的人不受這個規則影響（例如只在有指令時才工作的代理人）。
   dismissDays: 14,
 
-  // （可省略）頭像：每位代理人一個方框，依最新工作換成四種狀態的圖。圖放在 picDir，檔名是 <pic>_<狀態>.<picExt>：
+  // （可省略）頭像：首頁上面一排，每位代理人一個，依最新工作換成四種狀態的圖。圖放在 picDir，檔名是 <pic>_<狀態>.<picExt>：
   //   <pic>_working（工作中）、<pic>_busy（忙碌中）、<pic>_resting（休息中）、<pic>_idle（閒置中），正方形，建議 360～512 像素。
-  // picExt：jpg、png 是靜態圖（上面疊一層小動畫，picFx: false 關掉）；gif、webp 是動畫圖；mp4、webm 是短影片（無聲、循環，建議 2～4 秒、每個 300 KB 以內）。
+  // picExt：jpg、png 是靜態圖；gif、webp 是動畫圖；mp4、webm 是短影片（無聲、循環，建議 2～4 秒、每個 300 KB 以內）。
   picDir: 'img/agents/',
   picExt: 'jpg',
 
   // （可省略）代理人暱稱，以 email＋TEAM 對應；沒列到的顯示 email 的 @ 前段。
   // role（可省略）：主要工作，顯示在人物側欄「負責：…」。
-  // abbr（可省略）：沒有頭像時方框裡顯示的一個字；沒寫就去掉開頭的「小」「阿」取第一個字。
+  // abbr（可省略）：沒有頭像時頭像框裡顯示的一個字；沒寫就去掉開頭的「小」「阿」取第一個字。
   // pic（可省略）：頭像檔名的開頭（見上面 picDir）；picExt（可省略）：這個人用不同的副檔名（例如只有他做好了 mp4 動畫）。沒有 pic 就顯示一個字。
   // keep: true（可省略）：不受離開規則（dismissDays）影響。
-  // hide: true（可省略）：直接不顯示（和離開的人一樣，頭像方框與名單都看不到）；拿掉就恢復。
+  // hide: true（可省略）：直接不顯示（和離開的人一樣，頭像與名單都看不到）；拿掉就恢復。
   // ext: true（可省略）：其他 AI（ChatGPT、Gemini…），沒辦法自己寫 Drive，由管理者在看板代貼它的回覆；TEAM 寫平台名稱，見 docs/other-ai.md。
   agents: [
     // { account: 'someone@example.com', team: 'TeamA', nick: '小明', pic: 'ming', role: '論文撰寫' },

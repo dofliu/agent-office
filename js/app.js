@@ -6,15 +6,14 @@
   const DISMISS_DAYS = CFG.dismissDays == null ? 14 : Math.max(0, Number(CFG.dismissDays) || 0);
   const SLOW_DAYS = 3;   // 指令收到超過幾天還沒完成，就列進老師待辦
   // 頭像（2026-12-15 試用，2026-12-16 起是主畫面）：config.js 的 pic、picDir、picExt；依最新工作換成四種狀態之一的圖。
-  // picExt：jpg、png 是靜態圖（上面疊一層小動畫）；gif、webp 是動畫圖；mp4、webm 是影片（無聲、循環、捲出畫面就暫停）。agents 裡每個人也可以自己寫 picExt。
+  // picExt：jpg、png 是靜態圖；gif、webp 是動畫圖；mp4、webm 是影片（無聲、循環、捲出畫面就暫停）。agents 裡每個人也可以自己寫 picExt。
   const PIC_DIR = String(CFG.picDir || 'img/agents/').replace(/\/?$/, '/');
   const extNorm = x => String(x || '').replace(/^\./, '').toLowerCase();
-  const PIC_EXT = extNorm(CFG.picExt) || 'jpg', PIC_FX = CFG.picFx !== false;
+  const PIC_EXT = extNorm(CFG.picExt) || 'jpg';
   const PIC_ST = { working: '工作中', busy: '忙碌中', resting: '休息中', idle: '閒置中' }, PIC_ORDER = ['working', 'busy', 'resting', 'idle'];
   const ACTIVE_MS = Math.max(.25, Number(CFG.activeHours) || 2) * 3600e3, IDLE_MS = Math.max(ACTIVE_MS, (Number(CFG.idleHours) || 6) * 3600e3);
   const BUSY_CMDS = 3;   // 手上沒做完的指令幾件以上算忙碌
   const picExtOf = a => extNorm(a && a.picExt) || PIC_EXT, isVideo = x => x === 'mp4' || x === 'webm';
-  const hasFx = a => PIC_FX && /^(jpe?g|png)$/.test(picExtOf(a));   // 只有靜態圖疊小動畫；動畫圖、影片本身會動
   const picUrl = (a, st) => a && a.pic ? PIC_DIR + encodeURIComponent(a.pic) + '_' + (st || a.picState || 'working') + '.' + picExtOf(a) : '';
   const iniOf = a => a.abbr || [...String(a.nick || '').replace(/^[小阿](?=.)/, '')][0] || '?';   // 沒有頭像時方框裡的一個字
   const PLAN = window.AGENT_OFFICE_PLAN || null;
@@ -89,6 +88,7 @@
     return { stage, verified, progress: String(o.progress || '').trim(), next: String(o.next || '').trim(), refs, project_id: refs.project_id,
       links: (Array.isArray(o.links) ? o.links : []).map(String).filter(u => /^https?:\/\//.test(u)).slice(0, 5) };
   }
+  const askOf = v => v === true ? '是' : typeof v === 'string' && !/^\s*(無|否|沒有|不用|不需要|false|no|none|-)?\s*$/i.test(v) ? v.trim().slice(0, 200) : '';
   const ACK_STAGE = { received: 'in_progress', in_progress: 'in_progress', awaiting_approval: 'draft', done: 'delivered', blocked: 'blocked', declined: 'declined' };
   function normalizeRec(o, f) {
     if (!o || typeof o !== 'object') return null;
@@ -105,6 +105,7 @@
       content: String(o.content || o['內容'] || '').trim(),
       team: String(o.team || o.TEAM || o.Team || o['所屬'] || '').trim(),
       ...workFields(o),
+      ask: askOf(o.needs_teacher),   // 要老師決定的事（雲端紀錄技能 2026-12-19 加的 needs_teacher；true 或一句話）
       ts
     };
   }
@@ -373,15 +374,16 @@
       a.picState = !last || age >= IDLE_MS ? 'idle' : age >= ACTIVE_MS ? 'resting' : a.picWhy ? 'busy' : 'working';
       if (a.picState !== 'busy') a.picWhy = ''; }
     todo.handbook = hrOn ? hr.docs.flatMap(d => d.pending.map(v => ({ d, v }))) : []; todo.dups = hr.dups;
+    // 首頁的任務、動態，以及代理人在紀錄裡說要老師決定的事（2026-12-19）
+    const board = boardModel(accounts, new Set(active.map(a => a.key)), mlist, clist, plist, rlist, pqlist);
+    todo.asks = board.asks;
     todo.n = todo.rulings.length + todo.approvals.length + todo.reqs.length + todo.projReqs.length + todo.blocked.length + todo.slow.length + todo.overdue.length + (noTeam.length ? 1 : 0)
-      + todo.handbook.length + todo.dups.length;
+      + todo.handbook.length + todo.dups.length + todo.asks.length;
     const today = fmtDay.format(Date.now());
-    return { todo, gone, hr, recCount: allRecs.length, recs, meetings: mlist, commands: clist, awaiting: clist.filter(c => c.view === 'awaiting_approval'), awaitingRulings: mlist.filter(x => x.awaitingRuling), requests: rlist, pendingReqs: rlist.filter(r => r.status === 'pending'), projects: plist, projReqs: pqlist, pendingProjReqs: pqlist.filter(r => r.status === 'pending'), teams: teams.map(k => teamInfo[k]).filter(t => active.some(a => a.teamKey === t.key)), teamInfo, accounts: active, emails: new Set(active.map(a => a.account)).size, today: allRecs.filter(r => fmtDay.format(r.ts) === today).length };
+    return { board, todo, gone, hr, recCount: allRecs.length, recs, meetings: mlist, commands: clist, awaiting: clist.filter(c => c.view === 'awaiting_approval'), awaitingRulings: mlist.filter(x => x.awaitingRuling), requests: rlist, pendingReqs: rlist.filter(r => r.status === 'pending'), projects: plist, projReqs: pqlist, pendingProjReqs: pqlist.filter(r => r.status === 'pending'), teams: teams.map(k => teamInfo[k]).filter(t => active.some(a => a.teamKey === t.key)), teamInfo, accounts: active, emails: new Set(active.map(a => a.account)).size, today: allRecs.filter(r => fmtDay.format(r.ts) === today).length };
   }
 
   // ---------- render ----------
-  function seeded(str) { let h = 2166136261; for (const c of str) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return () => ((h = Math.imul(h ^ (h >>> 13), 1274126177)) >>> 0) / 4294967296; }
-
   function render() {
     const m = model();
     $('sAcc').textContent = m.accounts.length || (Object.keys(state.files).length ? 0 : '–');
@@ -413,8 +415,8 @@
     if (m.recs.length || Object.keys(state.files).length) firstRenderDone = true;   // 等真的讀到資料才開始標 NEW（第一次打開時不要每個人都是 NEW）
 
     const shown = m.accounts.filter(a => teamFilter === 'all' || a.teamKey === teamFilter);
-    renderWall(shown);
-    wallRun(true);
+    renderHome(m, shown);
+    if (paperOpen && !drawerTyping()) renderPaperDrawer(m);
     if (openAccount && !drawerTyping()) renderDrawer(m);
     if (openMeet && !drawerTyping()) renderMeetDrawer(m);
     if (adminOpen && !drawerTyping()) renderAdminDrawer(m);
@@ -432,14 +434,14 @@
   // only pause redraws while the viewer is typing or picking; ticking a checkbox must redraw (attendee count, host list)
   const drawerTyping = () => { const ae = document.activeElement; return !!(ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && /^(text|search|password|number)$/.test(ae.type))) && $('drawerHost').contains(ae)); };
   $('meetBtn').addEventListener('click', () => openMeetings('list'));
-  function openTodo() { lastFocus = document.activeElement; hrOpen = null; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; todoOpen = true; opMsg = null; render(); }
+  function openTodo() { lastFocus = document.activeElement; paperOpen = false; hrOpen = null; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; todoOpen = true; opMsg = null; render(); }
   if ($('todoBtn')) $('todoBtn').addEventListener('click', openTodo);
   if ($('projBtn')) $('projBtn').addEventListener('click', () => openProjects('list'));
   // 人資頁：'list'（總覽）或 'doc:<手冊代號>'
-  function openHr(id) { lastFocus = document.activeElement; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; hrOpen = id || 'list'; hrMsg = null; hrEdit = null; opMsg = null; hrLastView = ''; render(); }
+  function openHr(id) { lastFocus = document.activeElement; paperOpen = false; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; hrOpen = id || 'list'; hrMsg = null; hrEdit = null; opMsg = null; hrLastView = ''; render(); }
   if ($('hrBtn')) $('hrBtn').addEventListener('click', () => openHr('list'));
-  function openPlan() { lastFocus = document.activeElement; hrOpen = null; todoOpen = false; adminOpen = false; openAccount = null; openMeet = null; openProj = null; planOpen = true; render(); }
-  function openProjects(id) { lastFocus = document.activeElement; hrOpen = null; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = id || 'list'; projMsg = null; render(); }
+  function openPlan() { lastFocus = document.activeElement; paperOpen = false; hrOpen = null; todoOpen = false; adminOpen = false; openAccount = null; openMeet = null; openProj = null; planOpen = true; render(); }
+  function openProjects(id) { lastFocus = document.activeElement; paperOpen = false; hrOpen = null; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = id || 'list'; projMsg = null; render(); }
   if ($('planBtn')) { if (!PLAN) $('planBtn').hidden = true; else $('planBtn').addEventListener('click', openPlan); }
   $('adminBtn').addEventListener('click', openAdmin);
   if ($('readBtn')) $('readBtn').addEventListener('click', openAdmin);
@@ -449,133 +451,368 @@
   let rsT = 0;
   window.addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(() => render(), 120); });
 
-  // ---------- 頭像方框（2026-12-15 試用、2026-12-16 起是主畫面，取代 3D 辦公室與圓框）----------
-  // 每人一個方框：依最新工作換成工作中／忙碌中／休息中／閒置中的圖（靜態圖上疊一層小動畫，動畫圖與影片本身會動），
-  // 框裡左下角是名字與狀態，方框下面兩行寫最近的工作。
-  const cards = new Map(), hrs = ms => Math.round(ms / 3600e3 * 10) / 10;
-  const reduceMotion = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
-  // 影片只在看得到時播放（捲出畫面、分頁在背景就暫停），系統設定減少動態時不自動播放
-  const vio = 'IntersectionObserver' in window ? new IntersectionObserver(es => { for (const e of es) { const c = cards.get(e.target.dataset.key); if (c) { c.seen = e.isIntersecting; playCard(c); } } }, { rootMargin: '80px' }) : null;
-  const playCard = c => { if (!c.vid) return; const v = c.media; if (c.seen && !document.hidden && !reduceMotion && v.getAttribute('src')) v.play().catch(() => {}); else v.pause(); };
-  // 頭像的圖或影片（影片要 muted＋playsinline 才能在手機自動播放）
-  function picMedia(vid) {
-    if (!vid) return el('img', { alt: '', decoding: 'async', draggable: 'false' });
-    const v = el('video', { muted: '', loop: '', playsinline: '', preload: 'metadata', disablepictureinpicture: '', 'aria-hidden': 'true' }); v.muted = true; return v;
+  // ---------- 首頁（2026-12-19）：頭像一排＋研究室日報頭條＋任務欄＋動態＋等老師 ----------
+  // 老師選的「1 群組動態牆＋11 任務公會＋8 研究室日報」：同一份資料三種時間尺度。動態看剛剛發生什麼，任務看一件事走到哪、等誰，日報看今天。
+  // 任務怎麼合：一場會議一件；會議結論、老師裁示派出的指令併進那場會議；代理人從收到的指令拆出去交辦的（parent_command）併進原本那件；
+  // 專案一件（它的會議、指令都併進去）；老師直接下的指令一件；沒有編號的工作紀錄算「各自的工作」，一人一件。
+  const QSTAMP = { teacher: '等老師', blocked: '卡關', active: '進行中', paused: '暫停', closed: '結案', stopped: '喊停' };
+  const QORDER = { teacher: 0, blocked: 1, active: 2, paused: 3, closed: 4, stopped: 5 };
+  const QKIND = { meet: '會議', cmd: '指令', hand: '交辦', proj: '專案', own: '自己的工作', req: '會議請求', preq: '專案請求' };
+  const QBARS = { meet: ['議程', '發言', '結論', '裁示', '派工完成'], cmd: ['派出', '收到', '進行中', '待核准', '完成'], own: ['計畫', '進行中', '草稿', '交付', '驗收'],
+    req: ['提出請求', '老師決定', '開會', '結論', '派工'], preq: ['提出請求', '老師決定', '建專案', '進行', '完成'], proj: ['', '', '', '', ''] };
+  const CMD_STEP = { new: 1, received: 2, in_progress: 3, blocked: 3, awaiting_approval: 4, approved: 4, rejected: 4, done: 5, declined: 5, cancelled: 5 };
+  const OWN_STEP = { plan: 1, in_progress: 2, blocked: 2, draft: 3, delivered: 4, accepted: 5 };
+  const CLOSED_V = ['done', 'declined', 'cancelled', 'rejected'];
+  // 代理人說要老師決定的事：工作紀錄的 needs_teacher（雲端紀錄技能 2026-12-19 加的欄位）；沒寫的話從「下一步」的字句推測，標「推得」
+  const ASK_RE = /(等|待|請|需要)\s*(老師|老闆|使用者)|(老師|老闆|使用者)\s*(決定|確認|核准|裁示|選擇|選定|回覆|指示|同意|提供|審閱|過目)/;
+  const ASK_DAYS = 14;
+  const TEACHER = { name: '老師', teacher: true };
+  const clip = (s, n) => { s = String(s || '').replace(/【[^】]*】/g, '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+  const WK = '日一二三四五六';
+  const dayParts = d => { const [y, mo, dd] = d.split('-').map(Number); return [mo, dd, WK[new Date(Date.UTC(y, mo - 1, dd)).getUTCDay()]]; };
+  const dayLabel = d => { const [mo, dd, w] = dayParts(d); return `${mo} 月 ${dd} 日（${w}）`; };
+  const dayShort = d => { const [mo, dd, w] = dayParts(d); return `${mo}/${dd}（${w}）`; };
+  const qTitle = q => q.kind === 'own' && q.owner ? q.owner.nick + '：' + q.title : q.title;
+  // 誰做的：代理人（找得到就帶 account 物件，才有頭像）、老師（指令的 from 是「劉老師（看板）」或「會議 M…（老師核准）」）
+  function actorOf(p, accs) {
+    if (!p) return { name: '—' };
+    if (typeof p === 'string') return /老師/.test(p) ? TEACHER : { name: p };
+    if (isTeacherP(p)) return TEACHER;
+    const a = accs.find(x => isMe(p, x));
+    return a ? { name: a.nick, a, key: a.key } : { name: partyName(p), key: partyKey(p) };
   }
-  // 方框下面兩行的文字：開會中寫會議，剛讀完手冊寫讀了什麼，其他寫最新工作（主題＋內容開頭）
+  function boardModel(accs, act, mlist, clist, plist, rlist, pqlist) {
+    const Q = new Map(), F = [], meetQ = new Map(), cmdQ = new Map();
+    const qget = (id, kind, title) => { let q = Q.get(id); if (!q) Q.set(id, q = { id, kind, title, ev: [], people: new Map(), cmds: [], recs: [], meets: [], asks: [] }); return q; };
+    const who = p => actorOf(p, accs);
+    const join = (q, p) => { const x = who(p); if (!x.teacher && x.key) q.people.set(x.key, x); };
+    const push = (q, e) => { e.q = q || null; F.push(e); if (q) q.ev.push(e); };
+    for (const x of plist) { const q = qget('P:' + x.id, 'proj', x.title); q.proj = x; join(q, x.p.lead); for (const p of x.p.members || []) join(q, p);
+      push(q, { ts: x.p.ts, kind: 'proj', tag: '建立專案', who: TEACHER, head: x.title, body: x.p.goal || '', go: ['proj', x.id] }); }
+    for (const x of mlist) {
+      const pid = x.agenda && x.agenda.project_id, q = pid && Q.has('P:' + pid) ? Q.get('P:' + pid) : qget('M:' + x.id, 'meet', x.title), g = ['meet', x.id];
+      if (q.kind === 'meet') q.meet = x; q.meets.push(x); meetQ.set(x.id, q);
+      if (x.agenda) { join(q, x.agenda.host); for (const p of x.agenda.attendees || []) join(q, p);
+        const n = (x.agenda.attendees || []).length, goal = x.agenda.goal || '';
+        push(q, { ts: x.agenda.ts, kind: 'agenda', tag: '開會', who: /老師/.test(String(x.agenda.created_by || '')) ? TEACHER : who(x.agenda.host), head: x.title,
+          body: (n ? `邀 ${n} 人` : '') + (n && goal ? '：' : '') + goal, go: g }); }
+      for (const s of x.msgs) { join(q, s.from); push(q, { ts: s.ts, kind: 'say', tag: KIND_ZH[s.kind] || '發言', who: who(s.from), head: x.title, body: s.content || '', go: g }); }
+      if (x.minutes) push(q, { ts: x.minutes.ts, kind: 'minutes', tag: '結論', who: who((x.agenda && x.agenda.host) || x.minutes.from), head: x.title, body: x.minutes.summary || '', go: g });
+      for (const d of x.rulings) push(q, { ts: d.ts, kind: 'decide', tag: '裁示', who: TEACHER, head: x.title, body: (RULE_ZH[d.decision] || d.decision || '') + (d.note ? '：' + d.note : ''), go: g });
+    }
+    // 指令：專案的、會議派出的、從別的指令拆出來的都併進那一件
+    const fromMeet = new Map(), byId = new Map(clist.map(c => [c.id, c]));
+    for (const x of mlist) for (const s of [x.minutes, ...x.rulings]) for (const ac of (s && s.actions) || []) if (ac && ac.command_id) fromMeet.set(String(ac.command_id), x.id);
+    const qOfCmd = (c, d) => { if (cmdQ.has(c.id)) return cmdQ.get(c.id);
+      const o = c.cmd, mid = o.source_meeting || fromMeet.get(c.id), par = o.parent_command && byId.get(String(o.parent_command));
+      const q = o.project_id && Q.has('P:' + o.project_id) ? Q.get('P:' + o.project_id) : mid && meetQ.has(mid) ? meetQ.get(mid)
+        : par && par !== c && d < 8 ? qOfCmd(par, d + 1) : qget('C:' + c.id, c.by ? 'hand' : 'cmd', o.title || c.id);
+      cmdQ.set(c.id, q); return q; };
+    for (const c of [...clist].sort((x, y) => x.cmd.ts - y.cmd.ts)) {
+      const q = qOfCmd(c, 0), to = who(c.cmd.to), head = c.cmd.title || c.id;
+      q.cmds.push(c); if (!q.cmd && (q.kind === 'cmd' || q.kind === 'hand')) q.cmd = c; join(q, c.cmd.to); if (c.by) join(q, c.by);
+      push(q, { ts: c.cmd.ts, kind: 'cmd', tag: c.by ? '交辦' : '指令', who: who(c.by || c.cmd.from), to, head, body: c.cmd.instruction || '', go: to.key ? ['acc', to.key] : ['todo'] });
+      for (const k of c.acks) { const w = who(k.by); push(q, { ts: k.ts, kind: 'ack', tag: '回報', who: w, head, body: (ST_ZH[k.status] || k.status || '') + (k.note ? '：' + k.note : ''), go: w.key ? ['acc', w.key] : ['todo'] }); }
+      for (const k of c.approvals) push(q, { ts: k.ts, kind: 'decide', tag: k.decision === 'approved' ? '核准' : '駁回', who: TEACHER, head, body: k.note || '', go: ['todo'] });
+      for (const k of c.cancels) push(q, { ts: k.ts, kind: 'decide', tag: '取消', who: TEACHER, head, body: k.note || '', go: ['todo'] });
+    }
+    for (const r of rlist) { const mid = r.decision && r.decision.meeting_id, q = mid && meetQ.has(mid) ? meetQ.get(mid) : qget('R:' + r.id, 'req', r.req.title || r.id);
+      if (q.kind === 'req') q.req = r; join(q, r.req.from); for (const p of r.req.attendees || []) join(q, p);
+      push(q, { ts: r.req.ts, kind: 'req', tag: '請求開會', who: who(r.req.from), head: r.req.title || r.id, body: r.req.reason || '', go: ['meet', mid || 'list'] });
+      if (r.decision) push(q, { ts: r.decision.ts, kind: 'decide', tag: r.status === 'approved' ? '核准開會' : '駁回請求', who: TEACHER, head: r.req.title || r.id, body: r.decision.note || '', go: ['meet', mid || 'list'] }); }
+    for (const r of pqlist) { const pid = r.decision && r.decision.project_id, q = pid && Q.has('P:' + pid) ? Q.get('P:' + pid) : qget('Q:' + r.id, 'preq', r.req.title || r.id);
+      if (q.kind === 'preq') q.req = r; join(q, r.req.from); for (const p of r.req.members || []) join(q, p);
+      push(q, { ts: r.req.ts, kind: 'req', tag: '請求專案', who: who(r.req.from), head: r.req.title || r.id, body: r.req.reason || '', go: ['proj', pid || 'list'] });
+      if (r.decision) push(q, { ts: r.decision.ts, kind: 'decide', tag: r.status === 'approved' ? '核准專案' : '駁回請求', who: TEACHER, head: r.req.title || r.id, body: r.decision.note || '', go: ['proj', pid || 'list'] }); }
+    // 工作紀錄：有編號的併進那一件；每小時「雲端會議」寫的會議／指令紀錄，同一個人 20 分鐘內已經有發言或回報就不再列（同一件事記兩次）
+    const near = new Map();
+    for (const e of F) if ((e.kind === 'say' || e.kind === 'ack') && e.who.key) { if (!near.has(e.who.key)) near.set(e.who.key, []); near.get(e.who.key).push(e.ts); }
+    for (const a of accs) for (const r of a.list) {
+      const rf = r.refs, mw = isMeetWork(r), me = { name: a.nick, a, key: a.key };
+      const q = rf.project_id && Q.has('P:' + rf.project_id) ? Q.get('P:' + rf.project_id) : rf.command_id && cmdQ.has(rf.command_id) ? cmdQ.get(rf.command_id)
+        : rf.meeting_id && meetQ.has(rf.meeting_id) ? meetQ.get(rf.meeting_id) : mw || NOT_WORK.test(r.topic) ? null : qget('O:' + a.key, 'own', a.nick);
+      if (q) { q.recs.push({ r, a }); q.people.set(a.key, me); if (q.kind === 'own') q.owner = a; }
+      if (mw && (near.get(a.key) || []).some(t => Math.abs(t - r.ts) < 20 * 60e3)) continue;
+      push(q, { ts: r.ts, kind: 'rec', tag: '紀錄', who: me, head: r.topic, body: r.progress || r.content, stage: r.stage, verified: r.verified, rec: r, go: ['acc', a.key] });
+    }
+    const now = Date.now();
+    for (const q of Q.values()) {
+      q.ev.sort((x, y) => x.ts - y.ts); q.last = q.ev[q.ev.length - 1] || null; q.lastTs = q.last ? q.last.ts : 0;
+      const recs = [...q.recs].sort((x, y) => y.r.ts - x.r.ts), lastRec = recs[0] || null;
+      if (q.kind === 'own' && lastRec) q.title = lastRec.r.topic;
+      // 等老師：每個人在這件工作的最新一筆（自己的工作只看最新一筆，其他依指令或主題）；已經在待裁示、待核准裡的不重複列
+      const seen = new Set();
+      for (const { r, a } of recs) {
+        const k = q.kind === 'own' ? a.key : a.key + '|' + (r.refs.command_id || r.topic); if (seen.has(k)) continue; seen.add(k);
+        if (now - r.ts > ASK_DAYS * 86400e3 || ['accepted', 'declined'].includes(r.stage) || !act.has(a.key) || !(r.ask || ASK_RE.test(r.next))) continue;
+        const c = r.refs.command_id && byId.get(r.refs.command_id), mt = r.refs.meeting_id && mlist.find(x => x.id === r.refs.meeting_id);
+        if ((c && ['awaiting_approval', 'cancelled'].includes(c.view)) || (mt && mt.awaitingRuling)) continue;
+        q.asks.push({ a, r, q, text: (r.ask && r.ask !== '是' ? r.ask : r.next) || r.topic, inferred: !r.ask });
+      }
+      const open = q.cmds.filter(c => !CLOSED_V.includes(c.view)), mt = q.meet;
+      let st = 'active';
+      if (q.kind === 'proj') st = q.proj.status === 'done' ? 'closed' : q.proj.status === 'paused' ? 'paused' : 'active';
+      else if (q.kind === 'meet') st = mt.ruling && mt.ruling.decision === 'rejected' ? 'stopped' : mt.minutes && !mt.awaitingRuling && !open.length ? 'closed' : 'active';
+      else if (q.kind === 'cmd' || q.kind === 'hand') st = open.length ? 'active' : q.cmds.some(c => c.view === 'done') ? 'closed' : 'stopped';
+      else if (q.kind === 'req' || q.kind === 'preq') st = q.req.status === 'rejected' ? 'stopped' : q.req.status === 'pending' ? 'active' : 'closed';
+      const waits = q.meets.some(x => x.awaitingRuling) || open.some(c => c.view === 'awaiting_approval') || q.asks.length > 0 || ((q.kind === 'req' || q.kind === 'preq') && q.req.status === 'pending');
+      const stuck = open.some(c => c.view === 'blocked') || (q.kind === 'own' && lastRec && lastRec.r.stage === 'blocked');
+      q.stamp = st === 'stopped' ? st : waits ? 'teacher' : st === 'active' && stuck ? 'blocked' : st;
+      q.n = q.people.size;
+      q.rank = q.n >= 8 ? 'S' : q.cmds.some(c => c.cmd.needs_approval || c.gate) ? 'A' : q.n >= 2 ? 'B' : 'C';
+      // 五格進度條
+      let step = 0; q.labels = QBARS[q.kind === 'hand' ? 'cmd' : q.kind] || QBARS.cmd;
+      if (q.kind === 'meet') { step = mt.agenda ? 1 : 0; if (mt.msgs.length) step = 2; if (mt.minutes) step = 3;
+        if (mt.minutes && (mt.ruling ? mt.ruling.decision !== 'rejected' : !mt.review)) step = 4;
+        if (step === 4 && !open.length && (q.cmds.length || !(mt.minutes.actions || []).length)) step = 5; }
+      else if (q.kind === 'cmd' || q.kind === 'hand') step = open.length ? CMD_STEP[(q.cmd || q.cmds[0]).view] || 1 : 5;
+      else if (q.kind === 'own') { const s = recs.find(x => x.r.stage); step = lastRec ? OWN_STEP[s ? s.r.stage : ''] || 2 : 0; }
+      else if (q.kind === 'proj') { const tot = q.cmds.length, dn = q.cmds.filter(c => c.view === 'done').length; step = tot ? Math.round(5 * dn / tot) : 0; q.stepLabel = tot ? `${dn}/${tot} 條指令完成` : '還沒有指令'; }
+      else step = q.req.status === 'pending' ? 1 : 2;
+      q.step = step; if (!q.stepLabel) q.stepLabel = q.labels[step - 1] || '還沒開始';
+    }
+    F.sort((x, y) => y.ts - x.ts);
+    const quests = [...Q.values()];
+    return { quests, qmap: Q, feed: F, asks: quests.flatMap(q => q.asks).sort((x, y) => y.r.ts - x.r.ts), meetQ, cmdQ };
+  }
+
+  // ---------- 首頁畫面 ----------
+  const LS_SEEN = 'cloudlog.seen', LS_TAB = 'cloudlog.tab';
+  const seenAt = Number(lsGet(LS_SEEN)) || 0;   // 上次打開看板時最新一則動態的時間：比它新的標紅點，中間畫一條「上次看到這裡」
+  let questSel = null, feedLimit = 40, questMore = false, paperOpen = false, paperDay = null, lastM = null, homeSig = '';
+  let phoneTab = lsGet(LS_TAB) === 'quests' ? 'quests' : 'feed';
+  const FEED_STEP = 40, CARD_MAX = 8;
+  const hrs = ms => Math.round(ms / 3600e3 * 10) / 10;
+  const reduceMotion = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
+  const fill = (host, ...kids) => host.replaceChildren(...kids.filter(k => k != null));   // replaceChildren 會把 null 寫成文字「null」
+  const narrow = () => { try { return matchMedia('(max-width: 760px)').matches; } catch { return false; } };
+  function go(t) {
+    if (!t) return;
+    if (t[0] === 'acc') { if (lastM && lastM.accounts.some(a => a.key === t[1])) openDrawer(t[1]); }
+    else if (t[0] === 'meet') openMeetings(t[1]);
+    else if (t[0] === 'proj') openProjects(t[1]);
+    else if (t[0] === 'hr') openHr(t[1]);
+    else if (t[0] === 'todo') openTodo();
+  }
+  function selectQuest(id, keep) {
+    questSel = keep ? id : questSel === id ? null : id; feedLimit = FEED_STEP;
+    if (questSel && narrow()) { phoneTab = 'feed'; lsSet(LS_TAB, phoneTab); }
+    homeSig = ''; render();
+    const f = $('feed'); if (questSel && f && (narrow() || f.getBoundingClientRect().top < 0)) f.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
+  }
+  // 小頭像：動態、任務卡、日報用（影片頭像在這裡用一個字代替，不播放）
+  function miniAv(x, cls = 'mav') {
+    if (!x || x.teacher) return el('span', { class: cls + ' t', 'aria-hidden': 'true' }, '師');
+    const a = x.a, ini = () => el('span', { class: cls, 'aria-hidden': 'true', style: a && a.team ? `--hue:${a.team.hue}` : null }, a ? iniOf(a) : [...String(x.name || '?')][0]);
+    if (!a || !a.pic || isVideo(picExtOf(a))) return ini();
+    const im = el('img', { class: cls, alt: '', src: picUrl(a), loading: 'lazy', decoding: 'async', 'data-st': a.picState });
+    im.addEventListener('error', () => im.replaceWith(ini()));
+    return im;
+  }
+  // 頭像下面（滑鼠停留、報讀）寫最近的工作：開會中寫會議，剛讀完手冊寫讀了什麼，其他寫最新工作
   function workLine(a) {
     if (a.meetMsg) return ['開會：' + (a.lastSay && a.lastSay.meetingTitle || ''), a.meetMsg.content || ''];
     if (a.trainAt && Date.now() - a.trainAt < 45 * 60e3 && a.trainAt >= (a.act && a.act.ts || 0)) return [a.trainWhat, ''];
     if (!a.act || !a.act.ts) return ['還沒有紀錄', ''];
     const pre = a.act.kind === 'ack' ? '回報指令' + (a.act.stageLabel ? '・' + a.act.stageLabel : '') + '：' : '';
-    return [pre + a.act.topic, String(a.act.content || '').replace(/【[^】]*】/g, '').replace(/\s+/g, ' ').trim().slice(0, 90)];
+    return [pre + a.act.topic, clip(a.act.content, 90)];
   }
-  function renderWall(shown) {
-    const wall = $('wall');
+  // 頭像的圖或影片（影片要 muted＋playsinline 才能在手機自動播放）
+  function picMedia(vid) {
+    if (!vid) return el('img', { alt: '', decoding: 'async', draggable: 'false' });
+    const v = el('video', { muted: '', loop: '', playsinline: '', preload: 'metadata', disablepictureinpicture: '', 'aria-hidden': 'true' }); v.muted = true; return v;
+  }
+
+  // 上面一排頭像：依名冊順序，框色＝狀態；點了打開側欄。節點重複使用（不會每 30 秒重新載入圖片、影片也不會重播）
+  const stripItems = new Map();
+  const vio = 'IntersectionObserver' in window ? new IntersectionObserver(es => { for (const e of es) { const c = stripItems.get(e.target.dataset.key); if (c) { c.seen = e.isIntersecting; playItem(c); } } }) : null;
+  const playItem = c => { if (!c.vid) return; const v = c.media; if (c.seen && !document.hidden && !reduceMotion && v.getAttribute('src')) v.play().catch(() => {}); else v.pause(); };
+  document.addEventListener('visibilitychange', () => { for (const c of stripItems.values()) playItem(c); });
+  function renderStrip(shown) {
+    const host = $('strip');
     const list = [...shown].sort((a, b) => (a.order < 0 ? 999 : a.order) - (b.order < 0 ? 999 : b.order) || a.nick.localeCompare(b.nick, 'zh-Hant'));
-    const n = Object.fromEntries(PIC_ORDER.map(k => [k, list.filter(a => a.picState === k).length]));
-    const head = el('div', { class: 'w-head' },
-      el('div', { class: 'w-legend' }, ...PIC_ORDER.map(k => el('span', { class: 'w-st', 'data-st': k }, el('i', { 'aria-hidden': 'true' }), PIC_ST[k], el('b', {}, String(n[k]))))),
-      el('p', { class: 'w-note' }, `依最新工作換圖：${hrs(ACTIVE_MS)} 小時內有進展＝工作中（開會、指令卡住或手上 ${BUSY_CMDS} 件以上沒做完＝忙碌中），`
-        + `${hrs(ACTIVE_MS)}～${hrs(IDLE_MS)} 小時＝休息中，更久＝閒置中。`));
-    const old = wall.querySelector('.w-head');
-    if (!old) wall.prepend(head); else if (old.textContent !== head.textContent) wall.replaceChild(head, old);
-    let grid = wall.querySelector('.w-grid'); if (!grid) { grid = el('div', { class: 'w-grid' }); wall.append(grid); }
-    if (!list.length) { for (const c of cards.values()) if (vio) vio.unobserve(c.node); cards.clear(); grid.replaceChildren(emptyState()); return; }
-    if (grid.querySelector('.empty')) grid.replaceChildren();
+    let sum = host.querySelector('.s-sum'), row = host.querySelector('.s-row');
+    if (!sum) { sum = el('div', { class: 's-sum' }); row = el('div', { class: 's-row' }); host.replaceChildren(sum, row); }
+    const n = Object.fromEntries(PIC_ORDER.map(k => [k, list.filter(a => a.picState === k).length])), sig = PIC_ORDER.map(k => n[k]).join(',');
+    if (sum.dataset.sig !== sig) { sum.dataset.sig = sig; sum.replaceChildren(...PIC_ORDER.map(k => el('span', { class: 's-st', 'data-st': k }, el('i', { 'aria-hidden': 'true' }), el('b', {}, String(n[k])), PIC_ST[k]))); }
+    sum.title = `依最新工作：${hrs(ACTIVE_MS)} 小時內有進展＝工作中（開會、指令卡住或手上 ${BUSY_CMDS} 件以上沒做完＝忙碌中），${hrs(ACTIVE_MS)}～${hrs(IDLE_MS)} 小時＝休息中，更久＝閒置中。`;
     const keep = new Set(list.map(a => a.key));
-    for (const [k, c] of cards) if (!keep.has(k)) { if (vio) vio.unobserve(c.node); c.node.remove(); cards.delete(k); }
+    for (const [k, c] of stripItems) if (!keep.has(k)) { if (vio) vio.unobserve(c.node); c.node.remove(); stripItems.delete(k); }
+    const ph = row.querySelector('.s-empty');
+    if (!list.length) { if (!ph) row.append(el('span', { class: 's-empty muted' }, syncing || status.kind === 'busy' ? '正在讀取雲端紀錄…' : '這個 TEAM 目前沒有代理人')); return; }
+    if (ph) ph.remove();
     list.forEach((a, i) => {
       const vid = isVideo(picExtOf(a));
-      let c = cards.get(a.key);
+      let c = stripItems.get(a.key);
       if (c && c.vid !== vid) { if (vio) vio.unobserve(c.node); c.node.remove(); c = null; }
       if (!c) {
-        const media = picMedia(vid), cv = el('canvas', { 'aria-hidden': 'true' });
-        const node = el('button', { class: 'fcard', type: 'button', 'data-key': a.key, onclick: () => openDrawer(a.key) },
-          el('span', { class: 'f-frame' }, media, cv, el('span', { class: 'f-ini', 'aria-hidden': 'true' }),
-            el('span', { class: 'f-tag' }, el('b'), el('i')), el('span', { class: 'f-when' })),
-          el('span', { class: 'f-work' }, el('b'), el('span')));
+        const media = picMedia(vid);
+        const node = el('button', { class: 'sav', type: 'button', 'data-key': a.key, onclick: () => openDrawer(a.key) },
+          el('span', { class: 'sav-pic' }, media, el('span', { class: 'sav-ini', 'aria-hidden': 'true' })), el('span', { class: 'sav-name' }));
         media.addEventListener('error', () => node.classList.add('nopic'));
         media.addEventListener(vid ? 'loadeddata' : 'load', () => node.classList.remove('nopic'));
-        c = { node, media, cv, vid, seen: !vio, seed: seeded(a.key)() * 10 }; cards.set(a.key, c);
+        c = { node, media, vid, seen: !vio }; stripItems.set(a.key, c);
         if (vio) vio.observe(node);
       }
-      const st = a.picState || 'idle', q = s => c.node.querySelector(s);
-      c.st = st; c.fx = !vid && hasFx(a); c.node.dataset.st = st;
-      c.node.style.setProperty('--hue', a.team ? a.team.hue : 'var(--t5)');
+      const st = a.picState || 'idle', url = picUrl(a, st);
+      c.node.dataset.st = st; c.node.style.setProperty('--hue', a.team ? a.team.hue : 'var(--t5)');
       c.node.classList.toggle('fresh', freshSet.has(a.key));
-      c.node.classList.toggle('nofx', !c.fx);
-      const url = picUrl(a, st);
       if (!url) { c.node.classList.add('nopic'); if (c.media.getAttribute('src')) c.media.removeAttribute('src'); }
-      else if (c.media.getAttribute('src') !== url) { c.media.src = url; playCard(c); }
-      q('.f-ini').textContent = iniOf(a);
-      q('.f-tag b').textContent = a.nick;
-      q('.f-tag i').textContent = PIC_ST[st];
-      const when = a.meetMsg ? a.meetMsg.ts : a.act && a.act.ts ? a.act.ts : 0;
-      q('.f-when').textContent = (freshSet.has(a.key) ? 'NEW' + (when ? ' · ' : '') : '') + (when ? rel(when) : '');   // 這次打開後有新進展的人標 NEW
-      const [w1, w2] = workLine(a);
-      q('.f-work b').textContent = w1;
-      q('.f-work span').textContent = w2 ? ' ' + w2 : '';
+      else if (c.media.getAttribute('src') !== url) { c.media.src = url; playItem(c); }
+      c.node.querySelector('.sav-ini').textContent = iniOf(a);
+      c.node.querySelector('.sav-name').textContent = a.nick;
+      const [w1, w2] = workLine(a), when = a.meetMsg ? a.meetMsg.ts : a.act && a.act.ts || 0;
       const label = `${a.nick}（${a.team ? a.team.label : '未標示'}），${PIC_ST[st]}${a.picWhy ? '：' + a.picWhy : ''}${when ? '，' + rel(when) : ''}。最近：${w1}${w2 ? '，' + w2 : ''}`;
-      c.node.setAttribute('aria-label', label + '。開啟紀錄與指令');
-      c.node.title = label;
-      if (grid.children[i] !== c.node) grid.insertBefore(c.node, grid.children[i] || null);
+      c.node.setAttribute('aria-label', label + '。開啟紀錄與指令'); c.node.title = label;
+      if (row.children[i] !== c.node) row.insertBefore(c.node, row.children[i] || null);
     });
   }
-  // 靜態圖上的小動畫（參考老師頁面的四態動畫重寫）：工作中＝螢幕光與往上飄的光點、閒置中＝雲與光暈、休息中＝檯燈、熱氣與 Zzz、忙碌中＝紙張亂飛、汗滴、驚嘆號。
-  // 分頁在前景時畫，每秒約 20 張；系統設定減少動態時只畫一張不動的。動畫圖（gif、webp）與影片不疊。
-  let wallOn = false, wallRaf = 0, wallLast = 0;
-  function wallRun(on) {
-    wallOn = on;
-    if (on && !wallRaf) wallRaf = requestAnimationFrame(wallTick);
+
+  // 研究室日報：某一天的頭條（參與的人最多、動態最多的那件）與數字
+  function paperOf(feed, day) {
+    const ev = feed.filter(e => fmtDay.format(e.ts) === day), byQ = new Map(), ppl = new Map();
+    for (const e of ev) { if (e.who.key) ppl.set(e.who.key, (ppl.get(e.who.key) || 0) + 1);
+      if (!e.q) continue; if (!byQ.has(e.q)) byQ.set(e.q, { q: e.q, n: 0, ppl: new Map(), ev: [] }); const s = byQ.get(e.q); s.n++; s.ev.push(e); if (e.who.key) s.ppl.set(e.who.key, e.who); }
+    const score = s => s.ppl.size * 3 + s.n + (s.q.stamp === 'teacher' ? 3 : 0) - (s.q.kind === 'own' ? 2 : 0);
+    const ranked = [...byQ.values()].sort((x, y) => score(y) - score(x) || y.ev[0].ts - x.ev[0].ts);
+    const cnt = k => ev.filter(e => e.kind === k).length;
+    return { day, ev, ranked, ppl, n: { all: ev.length, rec: cnt('rec'), say: cnt('say'), cmd: cnt('cmd'), ack: cnt('ack') } };
   }
-  function wallTick(now) {
-    wallRaf = 0;
-    if (!wallOn) return;
-    let any = false;
-    if (!document.hidden && now - wallLast > 48) { wallLast = now; const t = reduceMotion ? 0 : now / 1000;
-      for (const c of cards.values()) {
-        if (!c.fx || !c.node.isConnected || c.node.classList.contains('nopic')) continue;
-        any = true;
-        const w = c.cv.clientWidth; if (!w) continue;
-        const px = Math.round(w * Math.min(2, devicePixelRatio || 1));
-        if (c.cv.width !== px) { c.cv.width = px; c.cv.height = px; c.drawn = ''; }
-        if (reduceMotion && c.drawn === c.st) continue;
-        drawFx(c.cv.getContext('2d'), px, c.st, (t / 3.2 + c.seed) % 1, c.seed); c.drawn = c.st;
-      } } else any = [...cards.values()].some(c => c.fx);
-    if (any && (!reduceMotion || [...cards.values()].some(c => c.fx && c.drawn !== c.st))) wallRaf = requestAnimationFrame(wallTick);
+  const paperDays = feed => [...new Set(feed.map(e => fmtDay.format(e.ts)))];
+  const deckOf = s => { const names = [...s.ppl.values()].map(x => x.name); return (names.length ? names.slice(0, 4).join('、') + (names.length > 4 ? ` 等 ${names.length} 人` : '') + '・' : '') + `${s.n} 則動態・${QSTAMP[s.q.stamp]}`; };
+  function renderPaper(m, feed) {
+    const host = $('paper'), days = paperDays(feed), today = fmtDay.format(Date.now()), day = days.includes(today) ? today : days[0];
+    if (!day) { host.hidden = true; host.replaceChildren(); return; }
+    host.hidden = false;
+    const p = paperOf(feed, day), top = p.ranked[0];
+    fill(host,
+      el('div', { class: 'pp-mast' }, el('b', {}, '研究室日報'), el('span', {}, (day === today ? '今天・' : '') + dayLabel(day))),
+      top ? el('button', { class: 'pp-head', type: 'button', title: '在動態裡只看這件', onclick: () => selectQuest(top.q.id, true) },
+        el('span', { class: 'pp-title' }, qTitle(top.q)), el('span', { class: 'pp-deck' }, '頭條・' + deckOf(top))) : el('span', { class: 'pp-head' }, el('span', { class: 'pp-title' }, '這天還沒有動態')),
+      el('div', { class: 'pp-nums', 'aria-label': '這天的數字' }, ...[['動態', p.n.all], ['紀錄', p.n.rec], ['發言', p.n.say], ['交辦', p.n.cmd], ['回報', p.n.ack]].map(([l, v]) => el('span', {}, el('b', {}, String(v)), l))),
+      el('button', { class: 'btn sm pp-open', type: 'button', onclick: openPaper }, '翻開日報 →'));
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && wallOn) wallRun(true); for (const c of cards.values()) playCard(c); });
-  function drawFx(ctx, S, st, t, seed) {
-    const k = S / 180, A = t * Math.PI * 2, TAU = Math.PI * 2;
-    ctx.clearRect(0, 0, S, S); ctx.save(); ctx.scale(k, k);
-    const dot = (x, y, r, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); };
-    const glow = (x, y, r, c0, c1) => { const g = ctx.createRadialGradient(x, y, 2, x, y, r); g.addColorStop(0, c0); g.addColorStop(1, c1); ctx.fillStyle = g; ctx.fillRect(0, 0, 180, 180); };
-    if (st === 'working') {
-      glow(68, 130, 118, `rgba(56,189,248,${(.08 + .1 * (.5 + .5 * Math.sin(A))).toFixed(3)})`, 'rgba(16,185,129,0)');
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(52,211,153,.9)'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(160, 20, 9, A, A + 4.2); ctx.stroke();
-      ctx.strokeStyle = 'rgba(125,211,252,.7)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(160, 20, 5.5, -A * 1.5, -A * 1.5 + Math.PI); ctx.stroke();
-      for (let i = 0; i < 7; i++) { const x = (i * 23 + 18 + seed * 40) % 180, y = 180 - ((t * 198 + i * 24) % 180), a = Math.sin((180 - y) / 180 * Math.PI);
-        dot(x, y, 1.9, i % 2 ? `rgba(125,211,252,${(.85 * a).toFixed(2)})` : `rgba(110,231,183,${(.85 * a).toFixed(2)})`); }
-    } else if (st === 'idle') {
-      for (let c = 0; c < 3; c++) { const x = ((t * 240 + c * 55 + seed * 30) % 240) - 30; ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.beginPath(); ctx.ellipse(x, 18 + c * 16, 24, 8, 0, 0, TAU); ctx.fill(); }
-      const fx = 180 * (.2 + .6 * (.5 + .5 * Math.sin(A))), g = ctx.createRadialGradient(fx, 40, 2, fx, 40, 36);
-      g.addColorStop(0, 'rgba(254,240,138,.38)'); g.addColorStop(.5, 'rgba(125,211,252,.15)'); g.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, 180, 180);
-      for (let i = 0; i < 6; i++) dot((t * 126 + i * 28) % 180, (i * 25 + Math.sin(A + i) * 8 + 180) % 180, 1.5, 'rgba(255,251,235,.85)');
-    } else if (st === 'resting') {
-      glow(45, 63, 126, `rgba(251,191,36,${(.08 + .08 * Math.sin(A)).toFixed(3)})`, 'rgba(30,27,75,.16)');
-      ctx.strokeStyle = 'rgba(248,250,252,.5)'; ctx.lineWidth = 1.6;
-      for (let s = 0; s < 2; s++) { ctx.beginPath(); for (let i = 0; i <= 8; i++) { const p = i / 8, x = 40 + s * 10 + Math.sin(A + p * 4 + s) * 3.5, y = 151 - p * 28 - ((t * 14) % 14); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); }
-      ctx.font = '800 22px "Noto Sans TC",system-ui,sans-serif';
-      for (let z = 0; z < 3; z++) { const p = (t + z / 3) % 1; ctx.fillStyle = `rgba(221,214,254,${(1 - p).toFixed(2)})`; ctx.fillText(z ? 'z' : 'Z', 126 + Math.sin(p * 6) * 4 + z * 5, 65 - p * 47); }
-    } else if (st === 'busy') {
-      for (let p = 0; p < 3; p++) { const q = (t + p / 3) % 1; ctx.save(); ctx.translate(180 * (.15 + p * .32) + Math.sin(q * TAU) * 14, q * 210 - 15); ctx.rotate(q * TAU + p);
-        ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillRect(-6, -8, 12, 16); ctx.strokeStyle = 'rgba(148,163,184,.75)'; ctx.lineWidth = 1; ctx.strokeRect(-6, -8, 12, 16); ctx.restore(); }
-      for (let d = 0; d < 2; d++) { const q = (t * 1.5 + d * .5) % 1; dot(180 * (.34 + d * .32), 50 + q * 18, 2.4, `rgba(125,211,252,${(1 - q).toFixed(2)})`); }
-      if (Math.sin(A * 4) > 0) { dot(162, 18, 9, 'rgba(244,63,94,.95)'); ctx.fillStyle = '#fff'; ctx.font = '800 13px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', 162, 18.5); }
+
+  // 任務欄：任務卡（等老師、卡關、進行中）、各自進行中、這週結案
+  function questCard(q) {
+    const ppl = [...q.people.values()], on = q.id === questSel;
+    return el('li', {}, el('button', { class: 'qcard' + (on ? ' on' : ''), type: 'button', 'data-stamp': q.stamp, 'aria-pressed': String(on), onclick: () => selectQuest(q.id) },
+      el('span', { class: 'q-top' }, el('span', { class: 'q-rank r-' + q.rank, title: `${q.rank} 級：${q.n} 人參與` }, q.rank), el('b', { class: 'q-title' }, qTitle(q)), el('span', { class: 'q-stamp' }, QSTAMP[q.stamp])),
+      el('span', { class: 'q-bar', role: 'img', 'aria-label': `進度 ${q.step}/5：${q.stepLabel}` }, ...q.labels.map((l, i) => el('i', { class: i < q.step ? 'on' : null, title: l || null }))),
+      el('span', { class: 'q-meta' }, el('span', { class: 'q-step' }, q.stepLabel), el('span', {}, QKIND[q.kind]), el('span', {}, rel(q.lastTs)),
+        ppl.length ? el('span', { class: 'q-ppl' }, ...ppl.slice(0, 5).map(x => miniAv(x)), ppl.length > 5 ? el('small', {}, '+' + (ppl.length - 5)) : null) : null),
+      q.asks.length ? el('span', { class: 'q-ask' }, '要老師：' + clip(q.asks[0].text, 60)) : q.last ? el('span', { class: 'q-last' }, q.last.who.name + '：' + clip(q.last.body || q.last.head, 70)) : null));
+  }
+  const rowBtn = (q, ...kids) => el('li', {}, el('button', { class: 'orow' + (q.id === questSel ? ' on' : ''), type: 'button', 'aria-pressed': String(q.id === questSel), onclick: () => selectQuest(q.id) }, ...kids));
+  function renderQuests(qs) {
+    const host = $('quests'), now = Date.now(), hot = ['teacher', 'blocked'];
+    const cards = qs.filter(q => hot.includes(q.stamp) || (q.kind !== 'own' && ['active', 'paused'].includes(q.stamp) && now - q.lastTs < 14 * 86400e3))
+      .sort((x, y) => QORDER[x.stamp] - QORDER[y.stamp] || y.lastTs - x.lastTs);
+    const own = qs.filter(q => q.kind === 'own' && !cards.includes(q) && q.lastTs && now - q.lastTs < 7 * 86400e3).sort((x, y) => y.lastTs - x.lastTs);
+    const done = qs.filter(q => ['closed', 'stopped'].includes(q.stamp) && q.lastTs && now - q.lastTs < 7 * 86400e3).sort((x, y) => y.lastTs - x.lastTs);
+    const shown = questMore ? cards : cards.slice(0, CARD_MAX);
+    fill(host,
+      el('div', { class: 'col-h' }, el('h2', {}, '任務'), el('span', { class: 'muted' }, `進行中 ${cards.length}・各自 ${own.length}・這週結案 ${done.length}`)),
+      cards.length ? el('ul', { class: 'qlist' }, ...shown.map(questCard)) : el('p', { class: 'hint' }, '目前沒有進行中的任務。'),
+      cards.length > CARD_MAX ? el('button', { class: 'btn sm more', type: 'button', onclick: () => { questMore = !questMore; homeSig = ''; render(); } }, questMore ? '收起' : `還有 ${cards.length - CARD_MAX} 件`) : null,
+      own.length ? el('div', { class: 'q-sub' }, el('h3', {}, '各自進行中'), el('ul', { class: 'olist' }, ...own.slice(0, 14).map(q =>
+        rowBtn(q, miniAv({ name: q.owner.nick, a: q.owner, key: q.owner.key }), el('b', {}, q.owner.nick), el('span', { class: 'o-t' }, q.title), stageChip(([...q.recs].sort((x, y) => y.r.ts - x.r.ts).find(x => x.r.stage) || { r: {} }).r.stage), el('span', { class: 'muted' }, rel(q.lastTs)))))) : null,
+      done.length ? el('div', { class: 'q-sub' }, el('h3', {}, '這週結案'), el('ul', { class: 'olist' }, ...done.slice(0, 10).map(q =>
+        rowBtn(q, el('span', { class: 'q-stamp sm', 'data-stamp': q.stamp }, QSTAMP[q.stamp]), el('span', { class: 'o-t' }, qTitle(q)), el('span', { class: 'muted' }, rel(q.lastTs)))))) : null);
+  }
+
+  // 動態：全部（新的在上面、依日期分段）或只看一件任務（照時間順序從頭讀）
+  function evItem(e, thread) {
+    const li = el('li', { class: 'ev k-' + e.kind + (!thread && seenAt && e.ts > seenAt ? ' new' : '') });
+    li.append(el('button', { class: 'ev-main', type: 'button', onclick: () => go(e.go) },
+      el('span', { class: 'ev-time' }, fmtClock.format(e.ts)), miniAv(e.who),
+      el('span', { class: 'ev-txt' },
+        el('span', { class: 'ev-line' }, el('b', {}, e.who.name), el('span', { class: 'ev-tag' }, e.tag), e.to ? el('span', { class: 'muted' }, '→') : null, e.to ? el('b', {}, e.to.name) : null,
+          e.stage ? stageChip(e.stage, e.verified) : null, e.rec && (e.rec.ask || ASK_RE.test(e.rec.next)) ? el('span', { class: 'ev-ask' }, '要老師') : null),
+        el('span', { class: 'ev-head' }, e.head),
+        e.body ? el('span', { class: 'ev-body' }, clip(e.body, 220)) : null)));
+    if (!thread && e.q) { const t = qTitle(e.q); li.append(el('button', { class: 'ev-q', type: 'button', onclick: () => selectQuest(e.q.id) }, t === e.head ? '看整串 ›' : '任務：' + clip(t, 40) + ' ›')); }
+    return li;
+  }
+  function questActions(q) {
+    const b = (label, fn) => el('button', { class: 'btn sm', type: 'button', onclick: fn }, label);
+    const to = q.cmd && lastM && lastM.accounts.find(a => isMe(q.cmd.cmd.to, a));
+    return q.kind === 'meet' ? b('打開會議 ›', () => openMeetings(q.meet.id)) : q.kind === 'proj' ? b('打開專案 ›', () => openProjects(q.proj.id))
+      : q.kind === 'own' && q.owner ? b(`看 ${q.owner.nick} 的側欄 ›`, () => go(['acc', q.owner.key])) : q.kind === 'req' ? b('看會議請求 ›', () => openMeetings('list'))
+      : q.kind === 'preq' ? b('看專案請求 ›', () => openProjects('list')) : to ? b(`看 ${to.nick} 的側欄 ›`, () => go(['acc', to.key])) : null;
+  }
+  function renderFeed(m, feed) {
+    const host = $('feed'), q = questSel ? m.board.qmap.get(questSel) : null, ul = el('ul', { class: 'evlist' });
+    let lastDay = '';
+    const day = e => { const d = fmtDay.format(e.ts); if (d !== lastDay) { lastDay = d; ul.append(el('li', { class: 'ev-day' }, dayLabel(d))); } };
+    if (q) {
+      const ev = q.ev.slice(-200), ppl = [...q.people.values()];
+      for (const e of ev) { day(e); ul.append(evItem(e, true)); }
+      fill(host,
+        el('div', { class: 'col-h sel' }, el('h2', {}, '只看這件'), el('button', { class: 'btn sm', type: 'button', onclick: () => selectQuest(q.id) }, '✕ 看全部動態')),
+        el('div', { class: 'q-detail', 'data-stamp': q.stamp },
+          el('div', { class: 'q-top' }, el('span', { class: 'q-rank r-' + q.rank }, q.rank), el('b', { class: 'q-title' }, qTitle(q)), el('span', { class: 'q-stamp' }, QSTAMP[q.stamp])),
+          el('span', { class: 'q-bar' }, ...q.labels.map((l, i) => el('i', { class: i < q.step ? 'on' : null }))),
+          el('div', { class: 'q-meta' }, el('span', { class: 'q-step' }, q.stepLabel), el('span', {}, `${QKIND[q.kind]}・${q.n} 人・${q.ev.length} 則・從 ${q.ev.length ? fmtFull.format(q.ev[0].ts).slice(5) : '—'} 開始`)),
+          ppl.length > 1 ? el('div', { class: 'q-names' }, ppl.map(x => x.name).join('、')) : null,
+          q.asks.length ? el('ul', { class: 'q-asks' }, ...q.asks.map(k => el('li', {}, el('b', {}, k.a.nick + (k.inferred ? '（推得）' : '') + '：'), k.text))) : null,
+          el('div', { class: 'm-row' }, questActions(q))),
+        publicHint(), ev.length ? ul : el('p', { class: 'hint' }, '這件還沒有動態。'));
+      return;
     }
-    ctx.restore();
+    const today = fmtDay.format(Date.now()), list = feed.slice(0, feedLimit);
+    let seenMark = false;
+    for (const e of list) { day(e); if (seenAt && !seenMark && e.ts <= seenAt && list[0].ts > seenAt) { seenMark = true; ul.append(el('li', { class: 'ev-seen' }, '上次看到這裡')); } ul.append(evItem(e, false)); }
+    fill(host,
+      el('div', { class: 'col-h' }, el('h2', {}, '動態'), el('span', { class: 'muted' }, `今天 ${feed.filter(e => fmtDay.format(e.ts) === today).length} 則・點一則打開，點「任務」只看那一件`)),
+      publicHint(),
+      list.length ? ul : emptyState(),
+      feed.length > feedLimit ? el('button', { class: 'btn sm more', type: 'button', onclick: () => { feedLimit += FEED_STEP; homeSig = ''; render(); } }, `看更早的動態（還有 ${feed.length - feedLimit} 則）`) : null);
+  }
+
+  // 等老師：待裁示、待核准、請求、手冊新版、代理人說要老師決定的事、卡住；其他（拖太久、逾期、可能重複、沒填 TEAM）在老師待辦
+  function askItems(m) {
+    const t = m.todo, out = [], qm = id => { const q = id && m.board.qmap.get(id); return q ? q.id : null; };
+    const add = (tag, title, sub, g, qid) => out.push({ tag, title, sub, go: g, qid });
+    for (const x of t.rulings) add('結論待裁示', x.title, `${(x.minutes.actions || []).length} 項待辦・${rel(x.minutes.ts)}`, ['meet', x.id], qm((m.board.meetQ.get(x.id) || {}).id));
+    for (const c of t.approvals) add('指令待核准', c.cmd.title || c.id, partyName(c.cmd.to) + (c.cmd.approval_reason ? '・' + c.cmd.approval_reason : ''), ['todo'], qm((m.board.cmdQ.get(c.id) || {}).id));
+    for (const r of t.reqs) add('會議請求', r.req.title || r.id, partyName(r.req.from) + '・' + rel(r.req.ts), ['meet', 'list'], qm('R:' + r.id));
+    for (const r of t.projReqs) add('專案請求', r.req.title || r.id, partyName(r.req.from) + '・' + rel(r.req.ts), ['proj', 'list'], qm('Q:' + r.id));
+    for (const x of t.handbook) add('手冊新版待核准', `《${x.d.title}》v${x.v.version}`, rel(x.v.t), ['hr', 'doc:' + x.d.doc], null);
+    for (const k of t.asks) add(k.inferred ? '要老師決定（推得）' : '要老師決定', k.text, k.a.nick + '・' + k.r.topic + '・' + rel(k.r.ts), ['acc', k.a.key], k.q.id);
+    for (const c of t.blocked) add('卡住', c.cmd.title || c.id, partyName(c.cmd.to) + (c.note ? '：' + c.note : ''), ['todo'], qm((m.board.cmdQ.get(c.id) || {}).id));
+    return out;
+  }
+  function renderAsks(m) {
+    const host = $('asks'), t = m.todo, items = askItems(m), max = narrow() ? 4 : 12;
+    const rest = [[t.slow.length, '拖太久'], [t.overdue.length, '逾期會議'], [t.dups.length, '可能重複'], [t.noTeam.length ? 1 : 0, '沒填 TEAM']].filter(x => x[0]);
+    fill(host,
+      el('div', { class: 'col-h' }, el('h2', {}, '等老師', items.length ? el('span', { class: 'badge' }, String(items.length)) : null), el('button', { class: 'btn sm', type: 'button', onclick: openTodo }, '老師待辦 ›')),
+      items.length ? el('ul', { class: 'alist' }, ...items.slice(0, max).map(x => el('li', { class: x.qid && x.qid === questSel ? 'on' : null },
+        el('button', { class: 'a-main', type: 'button', onclick: () => go(x.go) }, el('span', { class: 'a-tag' }, x.tag), el('span', { class: 'a-title' }, clip(x.title, 90)), el('span', { class: 'a-sub' }, clip(x.sub, 90))),
+        x.qid ? el('button', { class: 'a-q', type: 'button', onclick: () => selectQuest(x.qid) }, x.qid === questSel ? '✕ 看全部' : '來龍去脈 ›') : null))) : el('p', { class: 'hint' }, state.public ? '公開精簡版看不到要老師決定的內容。' : '目前沒有等你決定的事。'),
+      items.length > max ? el('button', { class: 'btn sm more', type: 'button', onclick: openTodo }, `全部 ${items.length} 件 ›`) : null,
+      rest.length ? el('p', { class: 'hint' }, '老師待辦裡還有：' + rest.map(([n, l]) => `${l} ${n}`).join('、')) : null);
+  }
+  function renderTabs(nCards) {
+    const mk = (id, label) => el('button', { class: 'tab', type: 'button', 'aria-pressed': String(phoneTab === id), onclick: () => { phoneTab = id; lsSet(LS_TAB, id); homeSig = ''; render(); window.scrollTo({ top: $('tabs').offsetTop - 4 }); } }, label);
+    $('tabs').replaceChildren(mk('feed', '動態'), mk('quests', nCards ? `任務 ${nCards}` : '任務'), el('button', { class: 'tab', type: 'button', onclick: openPaper }, '日報'));
+    $('board').dataset.tab = phoneTab;
+  }
+  function renderHome(m, shown) {
+    lastM = m;
+    const tf = teamFilter, inTeam = x => !!(x && x.a && x.a.teamKey === tf);
+    const qs = tf === 'all' ? m.board.quests : m.board.quests.filter(q => [...q.people.values()].some(inTeam) || (q.owner && q.owner.teamKey === tf));
+    const qset = new Set(qs), feed = tf === 'all' ? m.board.feed : m.board.feed.filter(e => inTeam(e.who) || inTeam(e.to) || (e.who.teacher && e.q && qset.has(e.q)));
+    if (questSel && !m.board.qmap.has(questSel)) questSel = null;
+    renderStrip(shown);
+    if (feed[0] && feed[0].ts > (Number(lsGet(LS_SEEN)) || 0)) lsSet(LS_SEEN, String(feed[0].ts));
+    // 內容沒變就不重畫（每 30 秒的重繪不會打斷正在看的人；時間每 5 分鐘更新一次）
+    const sig = [feed.length, feed[0] ? feed[0].ts : 0, qs.length, questSel, feedLimit, questMore, tf, phoneTab, m.todo.n, isAdmin, state.public, Object.keys(state.files).length, syncing, status.kind, narrow(), Math.floor(Date.now() / 300e3)].join('|');
+    if (sig === homeSig) return;
+    homeSig = sig;
+    const cards = qs.filter(q => ['teacher', 'blocked'].includes(q.stamp) || (q.kind !== 'own' && ['active', 'paused'].includes(q.stamp) && Date.now() - q.lastTs < 14 * 86400e3)).length;
+    renderPaper(m, feed); renderTabs(cards); renderQuests(qs); renderFeed(m, feed); renderAsks(m);
   }
 
   function emptyState() {
@@ -585,20 +822,62 @@
     } else if (status.kind === 'err') {
       box.append(el('b', {}, '目前沒有可顯示的紀錄'), el('span', {}, '請看上方提示處理連線後，按「立即更新」。'));
     } else if (Object.keys(state.files).length) {
-      box.append(el('b', {}, '這個 TEAM 目前沒有帳號'), el('span', {}, '切換上方的 TEAM 篩選，或選「全部」。'));
+      box.append(el('b', {}, '這個 TEAM 目前沒有動態'), el('span', {}, '切換上方的 TEAM 篩選，或選「全部」。'));
     } else {
       box.append(el('b', {}, '資料夾裡還沒有紀錄'), el('span', {}, '代理人存入第一筆 JSON 後，下一次抓取就會出現在這裡。'));
     }
     return box;
   }
 
+  // 日報（翻開）：選日期、頭條、其他新聞、等老師、今日之星、出缺勤、各組簡訊
+  function openPaper() { lastFocus = document.activeElement; hrOpen = null; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; paperOpen = true; render(); }
+  function renderPaperDrawer(m) {
+    const host = $('drawerHost'), feed = m.board.feed, days = paperDays(feed).slice(0, 14), today = fmtDay.format(Date.now());
+    if (!paperDay || !days.includes(paperDay)) paperDay = days.includes(today) ? today : days[0] || today;
+    const p = paperOf(feed, paperDay), top = p.ranked[0], more = p.ranked.slice(1, 7), pick = id => { closeDrawer(); selectQuest(id, true); };
+    const closeBtn = el('button', { class: 'close', type: 'button', 'aria-label': '關閉', onclick: closeDrawer }, '×');
+    const line = e => el('li', {}, el('span', { class: 'muted' }, fmtClock.format(e.ts) + ' '), el('b', {}, e.who.name), ` ${e.tag}：`, clip(e.body || e.head, 120));
+    const people = [...p.ppl.entries()].filter(([k]) => m.accounts.some(a => a.key === k)).sort((x, y) => y[1] - x[1]);
+    const star = people[0] && m.accounts.find(a => a.key === people[0][0]), starQ = star && p.ranked.find(s => s.ppl.has(star.key));
+    const absent = m.accounts.filter(a => !p.ppl.has(a.key));
+    const teams = new Map(); for (const e of p.ev) { const a = e.who.a; if (!a || !a.team) continue; if (!teams.has(a.teamKey)) teams.set(a.teamKey, { t: a.team, ev: [] }); teams.get(a.teamKey).ev.push(e); }
+    const asks = askItems(m);
+    const body = el('div', { class: 'form paperd' },
+      el('div', { class: 'chiplist' }, ...days.map(d => el('button', { class: 'mchip', type: 'button', 'aria-pressed': String(d === paperDay), onclick: () => { paperDay = d; render(); } }, d === today ? '今天' : dayShort(d)))),
+      publicHint(),
+      top ? el('div', { class: 'sect pd-top' }, el('h2', {}, '頭條'),
+        el('button', { class: 'pd-title', type: 'button', onclick: () => pick(top.q.id) }, qTitle(top.q)),
+        el('p', { class: 'hint' }, deckOf(top) + `・${top.q.stepLabel}`),
+        el('ul', { class: 'pd-lines' }, ...top.ev.slice(0, 4).map(line)),
+        el('div', { class: 'm-row' }, el('button', { class: 'btn sm', type: 'button', onclick: () => pick(top.q.id) }, '在動態裡看整串 ›'))) : el('p', { class: 'hint' }, '這天沒有動態。'),
+      more.length ? el('div', { class: 'sect' }, el('h2', {}, '其他新聞'), el('ul', { class: 'mlist' }, ...more.map(s => el('li', {}, el('button', { class: 'mrow', type: 'button', onclick: () => pick(s.q.id) },
+        el('span', { class: 'q-stamp sm', 'data-stamp': s.q.stamp }, QSTAMP[s.q.stamp]), el('b', {}, qTitle(s.q)), el('span', { class: 'muted' }, deckOf(s).replace(/・[^・]+$/, ''))))))) : null,
+      el('div', { class: 'sect' }, el('h2', {}, '等老師', asks.length ? el('span', { class: 'badge' }, String(asks.length)) : null),
+        asks.length ? el('ul', { class: 'pd-lines' }, ...asks.slice(0, 6).map(x => el('li', {}, el('b', {}, x.tag + '：'), clip(x.title, 80)))) : el('p', { class: 'hint' }, '目前沒有。'),
+        el('div', { class: 'm-row' }, el('button', { class: 'btn sm', type: 'button', onclick: openTodo }, '打開老師待辦 ›'))),
+      star ? el('div', { class: 'sect' }, el('h2', {}, '今日之星'), el('p', { class: 'pd-star' }, el('b', {}, star.nick), `　${people[0][1]} 則動態` + (starQ ? `，最多在「${qTitle(starQ.q)}」` : ''))) : null,
+      el('div', { class: 'sect' }, el('h2', {}, '出缺勤'),
+        el('p', { class: 'hint' }, `有消息 ${people.length} 人：` + (people.map(([k]) => (m.accounts.find(a => a.key === k) || {}).nick).join('、') || '—')),
+        el('p', { class: 'hint' }, `沒消息 ${absent.length} 人：` + (absent.map(a => a.nick).join('、') || '—'))),
+      teams.size ? el('div', { class: 'sect' }, el('h2', {}, '各組簡訊'), el('ul', { class: 'pd-lines' }, ...[...teams.values()].sort((x, y) => y.ev.length - x.ev.length).map(x =>
+        el('li', {}, el('span', { class: 'team', style: `--hue:${x.t.hue}` }, x.t.label), ` ${x.ev.length} 則・最新：${clip(x.ev[0].head, 50)}`)))) : null);
+    const scroll = host.querySelector('.d-body')?.scrollTop || 0;
+    host.replaceChildren(
+      el('div', { class: 'scrim', onclick: closeDrawer }),
+      el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'pTitle' },
+        el('div', { class: 'd-head' }, el('div', { class: 'd-title' }, el('span', { class: 'r-topic pd-mast', id: 'pTitle' }, '研究室日報'), el('span', { class: 'sub' }, dayLabel(paperDay) + `・${p.n.all} 則動態`)), el('div', { class: 'd-tools' }, closeBtn)),
+        el('div', { class: 'd-body' }, body)));
+    host.querySelector('.d-body').scrollTop = scroll;
+    if (!host.contains(document.activeElement)) closeBtn.focus();
+  }
+
   // ---------- drawer ----------
   let lastFocus = null;
-  function openDrawer(key) { lastFocus = document.activeElement; hrOpen = null; todoOpen = false; adminOpen = false; planOpen = false; openMeet = null; openProj = null; sendMsg = null; openAccount = key; freshSet.delete(key); render(); }
-  function openAdmin() { pwFocused = false; lastFocus = document.activeElement; hrOpen = null; todoOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; adminOpen = true; adminMsg = null; render(); }
-  function openMeetings(id) { lastFocus = document.activeElement; hrOpen = null; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openProj = null; openMeet = id || 'list'; sendMsg = null; render(); }
+  function openDrawer(key) { lastFocus = document.activeElement; paperOpen = false; hrOpen = null; todoOpen = false; adminOpen = false; planOpen = false; openMeet = null; openProj = null; sendMsg = null; openAccount = key; freshSet.delete(key); render(); }
+  function openAdmin() { pwFocused = false; lastFocus = document.activeElement; paperOpen = false; hrOpen = null; todoOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; adminOpen = true; adminMsg = null; render(); }
+  function openMeetings(id) { lastFocus = document.activeElement; paperOpen = false; hrOpen = null; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openProj = null; openMeet = id || 'list'; sendMsg = null; render(); }
   function closeDrawer() {
-    hrOpen = null; hrEdit = null; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; projForm = null; meetForm = null; sendMsg = null; manage = false; armedKey = null; opMsg = null; fixTeam = ''; $('drawerHost').replaceChildren();
+    paperOpen = false; hrOpen = null; hrEdit = null; todoOpen = false; adminOpen = false; planOpen = false; openAccount = null; openMeet = null; openProj = null; projForm = null; meetForm = null; sendMsg = null; manage = false; armedKey = null; opMsg = null; fixTeam = ''; $('drawerHost').replaceChildren();
     if (lastFocus && lastFocus.isConnected) lastFocus.focus();
   }
   // two-step confirm: first click arms the button for 5 s, second click runs it
@@ -1217,8 +1496,9 @@ ${rosterLines(me)}
 4. 雲端紀錄
 這次有新進展（處理了指令、發了言、交辦了工作、日常工作有新成果）才寫一筆；沒有新進展就不寫。
 在雲端紀錄資料夾新增「雲端紀錄_<時間>_<4位隨機>.json」，內容：
-{"topic":"這件工作的名稱（20 字內）","content":"【成果｜已交付・自報】這次新增了什麼；下一步：…","stage":"delivered","progress":"這次新增了什麼（150 字內）","next":"下一步或阻礙","verified":"self","refs":{"command_id":null,"meeting_id":null,"project_id":null},"links":[],"last_time":"<時間>","account":"${me.account}","team":"${me.team}"}
+{"topic":"這件工作的名稱（20 字內）","content":"【成果｜已交付・自報】這次新增了什麼；下一步：…","stage":"delivered","progress":"這次新增了什麼（150 字內）","next":"下一步或阻礙","needs_teacher":null,"verified":"self","refs":{"command_id":null,"meeting_id":null,"project_id":null},"links":[],"last_time":"<時間>","account":"${me.account}","team":"${me.team}"}
 content 開頭的【類別｜階段】：類別是 成果／進度／方案／阻礙，階段是 stage 的中文；refs 填這次相關的指令或會議編號，成果連結放 links。
+needs_teacher：這件工作現在要老師決定、確認或提供東西才能往下做時，寫一句話說要老師做什麼（60 字內）；不用等老師就填 null。老師處理後下一筆紀錄就不要再寫。
 
 最後回覆一段摘要：${hasHr ? '讀了哪些手冊、' : ''}處理了哪些指令、發了哪些言、交辦了什麼給誰、寫了哪些檔案（附檔名）。什麼都沒做就回「沒有新的工作」。`;
   }
@@ -1399,6 +1679,12 @@ ${rosterLines(me)}
       !t.n ? el('p', { class: 'hint' }, '目前沒有等你處理的事，大家都在正常工作。') : null,
       sect('待裁示的會議結論', t.rulings, '主持人寫好結論，等你按「核准執行／修正後核准／不通過」。', el('ul', { class: 'mlist' }, ...t.rulings.map(q => meetRow(q, '待裁示', 'st-awaiting_approval', `${(q.minutes.actions || []).length} 項待辦`)))),
       sect('待核准的指令', t.approvals, '對外寄信、公開發布、花錢、以老師名義對外承諾的工作會停在這裡等你。', el('ul', { class: 'clist' }, ...t.approvals.map(cmdRow))),
+      sect('代理人說要你決定的事', t.asks, '從工作紀錄的「需要老師」（needs_teacher）找出來；標「推得」的是代理人沒填這一欄、從「下一步」的字句推測的。回覆方式：在他的側欄下指令；他之後的紀錄不再等你，這件就會消失。',
+        el('ul', { class: 'clist' }, ...t.asks.map(k => el('li', {},
+          el('div', { class: 'c-row' }, el('span', { class: 'st st-awaiting_approval' }, k.inferred ? '推得' : '要老師'), el('b', {}, k.a.nick), el('b', {}, k.r.topic), el('span', { class: 'muted' }, rel(k.r.ts))),
+          el('p', { class: 'c-note' }, k.text),
+          el('div', { class: 'm-row' }, el('button', { class: 'btn sm', type: 'button', onclick: () => openDrawer(k.a.key) }, `看 ${k.a.nick} 的側欄 ›`),
+            el('button', { class: 'btn sm', type: 'button', onclick: () => { closeDrawer(); selectQuest(k.q.id, true); } }, '在動態裡看來龍去脈 ›')))))),
       sect('待核准的手冊新版', t.handbook, m.hr.docs.filter(d => d.approval).map(d => `《${d.title}》`).join('、') + ' 的新版要你核准才生效；核准前代理人照舊版做。',
         el('ul', { class: 'mlist' }, ...t.handbook.map(x => el('li', {}, el('button', { class: 'mrow', type: 'button', onclick: () => { hrPick[x.d.doc] = x.v.version; openHr('doc:' + x.d.doc); } },
           el('span', { class: 'st st-awaiting_approval' }, '待核准'), el('b', {}, `《${x.d.title}》v${x.v.version}`), el('span', { class: 'muted' }, `${isTeacherP(x.v.by) ? '老師' : partyName(x.v.by)}・${rel(x.v.t)}`)))))),

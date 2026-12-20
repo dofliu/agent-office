@@ -47,6 +47,7 @@ description: "當使用者或排程說「雲端紀錄」（或「記錄到雲端
   "stage": "draft",
   "progress": "名冊核對 v1.0 已交，自報 24 項測試通過",
   "next": "正式名冊與寄件匣 ID 待補",
+  "needs_teacher": null,
   "verified": "self",
   "refs": { "command_id": "C20261103090000ab12", "meeting_id": null, "project_id": null },
   "links": ["https://drive.google.com/..."],
@@ -88,6 +89,10 @@ description: "當使用者或排程說「雲端紀錄」（或「記錄到雲端
     3. 都沒有 → 在對話中**問使用者一次**是哪個 Team；排程中無法詢問，或使用者沒回答時，**這次不寫**，回覆「沒有 Team，請用『雲端紀錄 team （名稱）』再說一次」。
     - **不要**從個人偏好設定取 Team（同一帳號在不同 Team 共用偏好設定），也不要從對話內容推論。
     - Team 是必填（2026-12-02 起）：沒有 Team 的紀錄看板不知道要算在誰身上，會被放進「老師待辦」等老師手動改正。
+12. **needs_teacher**（選填，2026-12-19 起）：這件工作**現在要老師決定、確認或提供東西**才能往下做時，寫一句話說要老師做什麼（60 字內），例如「投哪個期刊、作者順序」「兩個版本選哪一個」；不用等老師就填 `null`。
+    - 看板首頁的「等老師」與老師待辦會列出來。老師回覆（通常是下一條指令）之後，你下一筆紀錄就不要再寫：看板只看同一件工作的最新一筆。
+    - 只寫真的卡在老師的事。一般進度、等別的代理人、等下一次排程都不算；對外寄信、公開發布、花錢、對外承諾這類核准關卡照指令回報的 `awaiting_approval` 走，不用重複寫在這裡。
+    - 沒填這一欄、但 `next` 寫著「等老師決定／確認」之類的話，看板也會列出來（標「推得」）；所以要老師決定的事請明確寫在 needs_teacher。
 
 同一件工作每次更新都**新增一筆**（保留歷史），不要修改舊檔；看板會依 `refs` 把同一件工作的多筆合成一張卡，只顯示最新狀態和階段的轉折。
 
@@ -101,7 +106,7 @@ description: "當使用者或排程說「雲端紀錄」（或「記錄到雲端
    - disableConversionToGoogleType：`true`
    - textContent：完整 JSON
 5. 用 download_file_content 讀回一次，確認內容與送出的相同、檔案在上述資料夾內。
-6. 回覆一行：檔名與連結 `https://drive.google.com/file/d/（fileId）/view`，並列出 topic、stage、progress、next、account（來源）、team（來源）。
+6. 回覆一行：檔名與連結 `https://drive.google.com/file/d/（fileId）/view`，並列出 topic、stage、progress、next、needs_teacher（有填才列）、account（來源）、team（來源）。
 
 ## 限制
 - 只新增檔案。不修改、覆寫、改名、搬移、刪除任何檔案，不改分享權限，不建立公開連結。

@@ -21,8 +21,8 @@ window.AGENT_OFFICE_CONFIG = {
   // agents 裡標 keep: true 的人不受這個規則影響（例如只在有指令時才工作的阿誠）。
   dismissDays: 14,
 
-  // 頭像（2026-12-15 試用，2026-12-16 起是主畫面；3D 辦公室與圓框已拿掉）：圖放在 picDir，檔名是 <pic>_<狀態>.<picExt>（見下面 agents 的 pic）。
-  // picExt：jpg、png 是靜態圖（看板會在上面疊一層小動畫，picFx: false 可以關掉）；gif、webp 是動畫圖；mp4、webm 是短影片（無聲、循環播放）。
+  // 頭像（2026-12-15 試用；2026-12-16 起是主畫面，2026-12-19 縮成首頁上面一排）：圖放在 picDir，檔名是 <pic>_<狀態>.<picExt>（見下面 agents 的 pic）。
+  // picExt：jpg、png 是靜態圖；gif、webp 是動畫圖；mp4、webm 是短影片（無聲、循環播放）。
   // 只有部分的人做好動畫時，可以在那個人的 agents 寫 picExt: 'mp4'，其他人照用這裡的設定。
   picDir: 'img/agents/',
   picExt: 'jpg',
@@ -31,11 +31,11 @@ window.AGENT_OFFICE_CONFIG = {
   // 以 email（不分大小寫）＋ TEAM 對應；沒列到的組合顯示 email 的 @ 前段。
   // 暱稱由老師指定（2026-11-04），每個帳號 × TEAM 各一個名字。
   // role（可省略）：主要工作，顯示在人物側欄；repo 是公開的，寫概括的說法。
-  // abbr（可省略）：沒有頭像時方框裡顯示的一個字；沒寫就去掉開頭的「小」「阿」取第一個字。
+  // abbr（可省略）：沒有頭像時頭像框裡顯示的一個字；沒寫就去掉開頭的「小」「阿」取第一個字。
   // pic（可省略）：頭像的檔名代號。每人四個檔：<pic>_working（工作中）、<pic>_busy（忙碌中）、<pic>_resting（休息中）、<pic>_idle（閒置中），
-  //   副檔名照 picExt（或這個人自己的 picExt）。目前是老師 2026-12-15 做的新海誠風格靜態圖；沒有 pic 的人方框裡顯示一個字。
+  //   副檔名照 picExt（或這個人自己的 picExt）。目前是老師 2026-12-15 做的新海誠風格靜態圖；沒有 pic 的人頭像框裡顯示一個字。
   // ext: true（可省略）：其他 AI（ChatGPT、Gemini、Grok、Muse），由老師代貼回覆；keep: true：不受離開規則影響。
-  // hide: true（可省略）：直接不顯示，和超過 dismissDays 天沒消息的人一樣處理（頭像方框、名單都看不到，派給他的指令標「不在辦公室」）；拿掉就恢復。
+  // hide: true（可省略）：直接不顯示，和超過 dismissDays 天沒消息的人一樣處理（頭像、名單都看不到，派給他的指令標「不在辦公室」）；拿掉就恢復。
   // 2026-12-06 三個 GPT Plus（阿雛、瘋狂鑽石、鹿丸）的 ChatGPT 連不上雲端資料夾，老師決定先不顯示。
   // 2026-12-02 老師註銷不再使用的帳號：阿翰（dof.liu｜DofLab）、小智與阿茂（ncutiae.liu）；之後派給他們的指令會標紅「不在名冊」。
   agents: [

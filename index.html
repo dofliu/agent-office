@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>勤益科大智動系-劉瑞弘老師研究室</title>
-<meta name="description" content="DofLab 代理人的工作紀錄、會議與指令：每位代理人一個頭像方框，依最新工作換狀態。">
+<meta name="description" content="DofLab 代理人的工作紀錄、會議與指令：上面一排頭像，下面是研究室日報、任務與動態。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@700&display=swap">
 <link rel="stylesheet" href="css/style.css">
 <style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
 </head>
@@ -49,11 +49,18 @@
 
   <div id="notice" hidden></div>
 
-  <main class="wall" id="wall" aria-label="代理人"></main>
+  <section class="strip" id="strip" aria-label="代理人（點頭像看他的紀錄、指令與會議）"></section>
+  <section class="paper" id="paper" aria-label="研究室日報" hidden></section>
+  <nav class="tabs" id="tabs" aria-label="切換畫面"></nav>
+  <main class="board" id="board" data-tab="feed">
+    <section class="quests" id="quests" aria-label="任務"></section>
+    <section class="feed" id="feed" aria-label="動態"></section>
+    <aside class="asks" id="asks" aria-label="等老師"></aside>
+  </main>
 
   <footer class="src">
-    <span>資料來源：Google Drive「雲端紀錄」「會議室」「指令」資料夾</span>
-    <span>時間以台北時間（UTC+8）顯示 · 點頭像看最近的工作、指令與會議 · <a href="https://github.com/dofliu/agent-office" target="_blank" rel="noopener">原始碼</a></span>
+    <span>資料來源：Google Drive「雲端紀錄」「會議室」「指令」「手冊」資料夾</span>
+    <span>時間以台北時間（UTC+8）顯示 · 點頭像看最近的工作、指令與會議 · 點任務只看那一件的來龍去脈 · <a href="https://github.com/dofliu/agent-office" target="_blank" rel="noopener">原始碼</a></span>
   </footer>
 </div>
 

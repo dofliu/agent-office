@@ -22,7 +22,7 @@ const BRIEF_FILE = '1NYsKCA902TBi90lt31-1ot6_-mhttnKS';
 const FEED_DAYS = 30;      // 看板只顯示最近 N 天內更新過的檔案（手冊資料夾例外：生效的手冊可能很久以前寫的，全部保留）
 const ARCHIVE_DAYS = 45;   // 超過 N 天沒有更新、整組都結束的檔案，每天凌晨搬到「雲端紀錄/封存/年-月/」（不刪除；手冊資料夾不封存）
 const FEED_TTL = 60;       // 整份回應快取秒數；索引超過這個秒數沒更新，下一次讀取會先補新檔
-const SYS_FOLDER = '_看板系統', INDEX_NAME = '看板索引.json', ARCHIVE_FOLDER = '封存', HANDBOOK_FOLDER = '手冊', BRIEF_NAME = '今日簡報.md';
+const SYS_FOLDER = '_看板系統', INDEX_NAME = '看板索引.json', ARCHIVE_FOLDER = '封存', HANDBOOK_FOLDER = '手冊', ATT_FOLDER = '會議附件', BRIEF_NAME = '今日簡報.md';
 const DIR_ZH = { records: '雲端紀錄', meetings: '會議室', commands: '指令', handbook: '手冊' };
 // 人資（2026-12-13）：四份必讀手冊。boss、rules 的新版要老師在看板核准才生效；research、teaching 由人資整併後直接生效（老師可以退回）。
 // 這裡沒列到的手冊（人資之後新增的）預設要核准、不算必讀。
@@ -43,6 +43,14 @@ function folderId_(name) {
   const f = getOrCreateFolder_(DriveApp.getFolderById(FOLDERS.records), HANDBOOK_FOLDER);
   props.setProperty('HANDBOOK_ID', f.getId());
   return f.getId();
+}
+// 會議附件（2026-12-27）：老師發起會議時上傳的圖片、PDF、文件放在 雲端紀錄/會議附件（沿用雲端紀錄的共用權限，代理人才讀得到）。不進索引、不封存。
+function attFolder_() {
+  const props = PropertiesService.getScriptProperties(), id = props.getProperty('ATT_FOLDER_ID');
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* 被刪掉就重建 */ } }
+  const f = getOrCreateFolder_(DriveApp.getFolderById(FOLDERS.records), ATT_FOLDER);
+  props.setProperty('ATT_FOLDER_ID', f.getId());
+  return f;
 }
 // 2026-11-06：資料夾檔案變多後，舊做法每次都逐一打開所有檔案，讀一次要 5 分鐘以上。
 // 改成「索引」：讀過的檔案內容存在 雲端紀錄/_看板系統/看板索引.json，之後只讀新增或改過的檔案；
@@ -114,7 +122,7 @@ function publicFeed_(feed) {
       default: return null;
     }
   };
-  return { generated: feed.generated, public: true, records: pick(feed.records, rec, true), meetings: pick(feed.meetings, meet), commands: pick(feed.commands, cmd) };
+  return { generated: feed.generated, public: true, meet_v: feed.meet_v, records: pick(feed.records, rec, true), meetings: pick(feed.meetings, meet), commands: pick(feed.commands, cmd) };
 }
 
 // ---------------------------------------------------------------- 索引
@@ -208,6 +216,7 @@ function feedFromIndex_(idx) {
   feed.handbook = feed.handbook.map(f => !f.data || f.data.type !== 'handbook' || hb.keep[f.id] ? f
     : { id: f.id, title: f.title, modified: f.modified, data: Object.assign({}, f.data, { body: '', trimmed: true }) });
   feed.handbook_docs = HANDBOOK_DOCS;
+  feed.meet_v = 2;   // 看板用這個判斷 Apps Script 支不支援新的會議功能（類型、背景資料、附件、直接結案）
   feed.dups = dupsOf_(feed, hb, now);
   feed.roster_hash = hb.roster ? String(hb.roster.hash || '') : '';
   const bid = BRIEF_FILE || PropertiesService.getScriptProperties().getProperty('BRIEF_ID');
@@ -573,43 +582,94 @@ function doPost(e) {
   } finally { lock.releaseLock(); }
 }
 
+// ---------------------------------------------------------------- 會議類型與規則（2026-12-27）
+// 老師反映會議常常離題、最後變成一堆人各做各的。規則直接寫進每一份議程檔（rules），代理人（含其他 AI）讀議程就會看到，不用等技能更新。
+// mode：answer 討論出答案、ideas 收集意見、work 分工做事。只有 work 可以列待辦。
+const BG_MAX = 30000, ATT_MAX = 6, ATT_MAX_MB = 10;
+const MODES_ = { answer: '討論出答案', ideas: '收集意見', work: '分工做事' };
+function meetRules_(mode) {
+  const work = mode === 'work';
+  return [
+    'goal 是老師要的答案。發言前先讀 goal、background（背景資料）與 attachments（附件，用 Google Drive 連接器依 id 開啟；打不開就在發言裡說明）。',
+    '每則發言的第一句直接回答 goal，再寫理由或證據。只談和 goal 有關的事；自己的專案只有能幫忙回答時才提，不要把題目帶進自己的專案或更細的規格。',
+    mode === 'ideas' ? '每人提 1～3 個意見就好，不用達成共識；別人提過的寫「同意某某的哪一點」，不要重述。' : '看法不同就寫不同在哪、為什麼；同意就寫同意誰的哪一點，不要重述。',
+    '每人最多 2 則（老師點名或提問時例外）。',
+    work ? '可以認領工作，但只限達成 goal 必要的，一人一項，寫清楚要交出什麼。結論經老師裁示後才開始做。' : '會議中不分工、不認領工作，也不要先開始做；想到的後續工作用一句「延伸：…」帶過就好。',
+    '主持人：與會者都發言過、已過 deadline，或已經有確定的答案時，就寫結論結束會議；不要另開新議題，不要要求大家再補細節。',
+    '主持人寫結論時多填 answer：用老師看得懂的話直接回答 goal（200 字內，不要只寫「已達成共識」）。寫完先自問：老師只看這一段，問題有沒有得到回答？沒有就重寫。',
+    '結論的其他欄位：decisions 放支持答案的理由（最多 5 點，每點一句）；dissent 放不同意見與是誰；questions 放非老師決定不可的事（最多 3 件，每件附建議），沒有就填 []；parked 放延伸想法（最多 5 項，每項一句）。',
+    work ? 'actions 只列達成 goal 必要的工作：最多 5 項、每人最多 1 項，寫清楚交出什麼、放哪裡。其他想做的放 parked。' : 'actions 一律填 []，這場會議不派工作。老師需要時會自己從 parked 挑。'
+  ];
+}
+// 議程裡老師填的內容（發起會議、核准會議請求共用）
+function meetBody_(req) {
+  const mode = MODES_[req.mode] ? req.mode : 'answer';
+  const agenda = (Array.isArray(req.agenda) ? req.agenda : []).map(x => long_(x, 300, '討論要點的一行')).filter(Boolean);
+  if (agenda.length > 20) throw bad_('討論要點有 ' + agenda.length + ' 行，最多 20 行；長的內容請放「背景資料」');
+  const files = Array.isArray(req.attachments) ? req.attachments : [];
+  if (files.length > ATT_MAX) throw bad_('附件最多 ' + ATT_MAX + ' 個');
+  return { mode: mode, mode_name: MODES_[mode], goal: long_(req.goal, 1000, '要大家回答的問題'), agenda: agenda, background: long_(req.background, BG_MAX, '背景資料'),
+    attachments: files.map(attachment_), rules: meetRules_(mode) };
+}
+// 只收放在「會議附件」資料夾裡的檔案（uploadFile 剛上傳的），資料以 Drive 上的為準
+function attachment_(x) {
+  const id = String((x && x.id) || ''), folder = attFolder_().getId();
+  let f = null; if (/^[\w-]{10,}$/.test(id)) { try { f = DriveApp.getFileById(id); } catch (e) { /* 找不到 */ } }
+  let ok = false; if (f) { const ps = f.getParents(); while (ps.hasNext()) if (ps.next().getId() === folder) ok = true; }
+  if (!ok) throw bad_('找不到附件「' + str_(x && x.name, 120) + '」，請重新選檔');
+  return { id: id, name: str_(x.name, 120) || f.getName(), mime: f.getMimeType(), size: f.getSize(), url: 'https://drive.google.com/file/d/' + id + '/view' };
+}
+
 const ACTIONS = {
   ping: () => ({}),
 
+  // 發起會議。欄位太長時回錯誤，不再偷偷截斷（2026-12-26 有一場會議的背景資料貼在議程欄，只留下前 12 行、每行 120 字，代理人看不到後面）
   createMeeting: req => {
     const t = now14_(), id = 'M' + t.slice(0, 12) + rand4_();
     const hours = Math.min(168, Math.max(1, Number(req.hours) || 24));
     const attendees = arr_(req.attendees, 30).map(party_).filter(Boolean);
-    if (!str_(req.title, 60) || !attendees.length) throw bad_('需要主題與至少一位與會者');
-    const obj = {
-      type: 'agenda', meeting_id: id, title: str_(req.title, 60), goal: str_(req.goal, 500),
-      agenda: arr_(req.agenda, 12).map(x => str_(x, 120)).filter(Boolean),
+    const title = long_(req.title, 60, '主題');
+    if (!title || !attendees.length) throw bad_('需要主題與至少一位與會者');
+    const obj = Object.assign({
+      type: 'agenda', meeting_id: id, title: title }, meetBody_(req), {
       host: party_(req.host) || attendees[0], attendees: attendees, project_id: pid_(req.project_id), review: req.review !== false,
       created_by: '劉老師（看板）', created: t, deadline: fmt14_(new Date(Date.now() + hours * 3600000))
-    };
+    });
     return { file: create_(FOLDERS.meetings, '會議_' + id + '_agenda.json', obj) };
+  },
+
+  // 會議附件：一次一個檔（base64），放進 雲端紀錄/會議附件，回傳的 attachment 由 createMeeting 寫進議程
+  uploadFile: req => {
+    const name = str_(req.name, 120).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_'), data = typeof req.data === 'string' ? req.data : '';
+    if (!name || !data) throw bad_('需要檔名與檔案內容');
+    if (data.length > ATT_MAX_MB * 1048576 * 4 / 3 + 8) throw bad_('附件「' + name + '」超過 ' + ATT_MAX_MB + ' MB');
+    const mime = /^[\w.+-]+\/[\w.+-]+$/.test(String(req.mime || '')) ? String(req.mime) : 'application/octet-stream';
+    const f = attFolder_().createFile(Utilities.newBlob(Utilities.base64Decode(data), mime, now14_() + '_' + rand4_() + '_' + name));
+    return { attachment: { id: f.getId(), name: name, mime: mime, size: f.getSize(), url: 'https://drive.google.com/file/d/' + f.getId() + '/view' } };
   },
 
   postMessage: req => {
     const mid = str_(req.meeting_id, 40);
-    if (!/^M\w+$/.test(mid) || !str_(req.content, 1000)) throw bad_('需要會議與發言內容');
+    const content = long_(req.content, 4000, '發言內容');
+    if (!/^M\w+$/.test(mid) || !content) throw bad_('需要會議與發言內容');
     const t = now14_(), msgId = t + '_' + rand4_();
     const kind = ['opinion', 'question', 'instruction', 'answer', 'info'].indexOf(req.kind) >= 0 ? req.kind : 'opinion';
     const as = party_(req.as);   // 代貼：老師把其他 AI（ChatGPT、Gemini…）的發言貼回會議，以那個 AI 的身分記下
     const obj = {
       type: 'message', meeting_id: mid, msg_id: msgId, from: as || { account: 'teacher', team: 'HUMAN', name: '劉老師' }, time: t, via: as ? VIA_ : undefined,
-      reply_to: str_(req.reply_to, 40) || null, mentions: arr_(req.mentions, 30).map(party_).filter(Boolean), kind: kind, content: str_(req.content, 1000)
+      reply_to: str_(req.reply_to, 40) || null, mentions: arr_(req.mentions, 30).map(party_).filter(Boolean), kind: kind, content: content
     };
     return { file: create_(FOLDERS.meetings, '會議_' + mid + '_msg_' + msgId + '.json', obj) };
   },
 
   createCommand: req => {
     const to = party_(req.to);
-    if (!to || !str_(req.instruction, 2000)) throw bad_('需要對象與指令內容');
+    const text = long_(req.instruction, 10000, '指令內容');
+    if (!to || !text) throw bad_('需要對象與指令內容');
     const t = now14_(), id = 'C' + t + rand4_();
     const obj = {
       type: 'command', command_id: id, to: to, from: '劉老師（看板）', created: t,
-      title: str_(req.title, 40) || str_(req.instruction, 20), instruction: str_(req.instruction, 2000),
+      title: str_(req.title, 40) || text.slice(0, 20), instruction: text,
       priority: req.priority === 'high' ? 'high' : 'normal', source_meeting: null, project_id: pid_(req.project_id),
       needs_approval: req.needs_approval === true, approval_reason: str_(req.approval_reason, 200)
     };
@@ -692,12 +752,12 @@ const ACTIONS = {
       const hours = Math.min(168, Math.max(1, Number(req.hours) || Number(r.hours) || 24));
       mid = 'M' + t.slice(0, 12) + rand4_();
       const agenda = {
-        type: 'agenda', meeting_id: mid, title: title, goal: str_(r.goal, 500),
-        agenda: arr_(r.agenda, 12).map(x => str_(x, 120)).filter(Boolean),
+        type: 'agenda', meeting_id: mid, title: title,
         host: party_(req.host) || party_(r.host) || from || attendees[0], attendees: attendees,
         created_by: '劉老師（看板，核准會議請求）', source_request: rid, requested_by: from, project_id: pid_(r.project_id), review: req.review !== false,
         created: t, deadline: fmt14_(new Date(Date.now() + hours * 3600000))
       };
+      Object.assign(agenda, meetBody_({ mode: r.mode, goal: str_(r.goal, 1000), agenda: arr_(r.agenda, 20).map(x => str_(x, 300)), background: str_(r.background, BG_MAX) || str_(r.reason, 2000) }));
       out.meeting = create_(FOLDERS.meetings, '會議_' + mid + '_agenda.json', agenda);
     }
     const obj = { type: 'request_decision', request_id: rid, by: { account: 'teacher', team: 'HUMAN', name: '劉老師' }, time: t,
@@ -706,36 +766,40 @@ const ACTIONS = {
     return out;
   },
 
-  // 老師裁示會議結論（議程 review: true 的會議）：approved 照結論的待辦派指令、amended 用老師修正過的待辦派指令、rejected 不派。
+  // 老師裁示會議結論：closed 結案不派工作、approved 照結論的待辦派指令、amended 用老師勾選或修正過的待辦派指令、rejected 不通過。
   // 指令由這裡建立（主持人不建），再新增一份 會議_<id>_decision_… 記下裁示與建立的指令。
+  // closed 也用來直接結束還沒有結論的會議：這裡替老師寫一份結論檔（代理人看到 _minutes 檔就知道會議結束，不再發言）。
   decideMinutes: req => {
     const mid = str_(req.meeting_id, 40);
     if (!/^M\d{12}[0-9a-z]{4}$/i.test(mid)) throw bad_('會議編號格式不對');
-    const decision = ['approved', 'amended', 'rejected'].indexOf(req.decision) >= 0 ? req.decision : '';
-    if (!decision) throw bad_('decision 需為 approved、amended 或 rejected');
+    const decision = ['closed', 'approved', 'amended', 'rejected'].indexOf(req.decision) >= 0 ? req.decision : '';
+    if (!decision) throw bad_('decision 需為 closed、approved、amended 或 rejected');
     const folder = DriveApp.getFolderById(FOLDERS.meetings);
     if (folder.searchFiles('title contains "會議_' + mid + '_decision"').hasNext()) throw bad_('這場會議已經裁示過了');
     const read = name => { const it = folder.getFilesByName(name); return it.hasNext() ? JSON.parse(it.next().getBlob().getDataAsString('UTF-8').replace(/^\uFEFF/, '')) : null; };
-    const minutes = read('會議_' + mid + '_minutes.json'); if (!minutes) throw bad_('這場會議還沒有結論');
-    const agenda = read('會議_' + mid + '_agenda.json') || {};
-    if ((minutes.actions || []).some(x => x && x.command_id)) throw bad_('主持人已經派了指令，這場會議不用再裁示');
-    const note = str_(req.note, 500);
+    const agenda = read('會議_' + mid + '_agenda.json'), note = long_(req.note, 1000, '補充或原因'), t = now14_();
+    let minutes = read('會議_' + mid + '_minutes.json'), ended = null;
+    if (!minutes) {
+      if (decision !== 'closed') throw bad_('這場會議還沒有結論');
+      if (!agenda) throw bad_('找不到這場會議');
+      minutes = { type: 'minutes', meeting_id: mid, by: TEACHER_, time: t, summary: '老師直接結束會議' + (note ? '：' + note : '。'), decisions: [], actions: [] };
+      ended = create_(FOLDERS.meetings, '會議_' + mid + '_minutes.json', minutes);
+    }
+    if (decision !== 'closed' && (minutes.actions || []).some(x => x && x.command_id)) throw bad_('主持人已經派了指令，這場會議不用再裁示');
     if (decision === 'rejected' && !note) throw bad_('不通過時請寫原因，主持人會依原因處理');
     const src = decision === 'amended' ? arr_(req.actions, 20) : decision === 'approved' ? arr_(minutes.actions, 20) : [];
-    const t = now14_(), commands = [];
-    src.forEach((a, i) => {
-      const to = party_(a && a.to), task = str_(a && a.task, 1500); if (!to || !task) return;
-      const id = 'C' + t + rand4_();
-      const obj = { type: 'command', command_id: id, to: to, from: '會議 ' + mid + '（老師核准）', created: t,
-        title: str_(a.title, 40) || task.slice(0, 20), instruction: task + (note ? '\n\n老師補充：' + note : ''),
-        priority: a.priority === 'high' ? 'high' : 'normal', source_meeting: mid, project_id: pid_(agenda.project_id),
-        needs_approval: a.needs_approval === true, approval_reason: str_(a.approval_reason, 200) };
-      commands.push(create_(FOLDERS.commands, '指令_' + id + '.json', obj));
+    const jobs = src.map(a => ({ a: a, to: party_(a && a.to), task: long_(a && a.task, 4000, '待辦內容') })).filter(x => x.to && x.task);
+    if ((decision === 'approved' || decision === 'amended') && !jobs.length) throw bad_('沒有可以派出的待辦；不用派工作時請按「結案，不派工作」');
+    const commands = jobs.map(x => {
+      const id = 'C' + t + rand4_(), extra = note && note !== x.task ? '\n\n老師補充：' + note : '';
+      return create_(FOLDERS.commands, '指令_' + id + '.json', { type: 'command', command_id: id, to: x.to, from: '會議 ' + mid + '（老師核准）', created: t,
+        title: str_(x.a.title, 40) || x.task.slice(0, 20), instruction: x.task + extra,
+        priority: x.a.priority === 'high' ? 'high' : 'normal', source_meeting: mid, project_id: pid_(agenda && agenda.project_id),
+        needs_approval: x.a.needs_approval === true, approval_reason: str_(x.a.approval_reason, 200) });
     });
-    if (decision !== 'rejected' && !commands.length) throw bad_('沒有可以派出的待辦（請確認每一項都有負責人與內容）');
-    const obj = { type: 'minutes_decision', meeting_id: mid, by: { account: 'teacher', team: 'HUMAN', name: '劉老師' }, time: t, decision: decision,
+    const obj = { type: 'minutes_decision', meeting_id: mid, by: TEACHER_, time: t, decision: decision,
       note: note, actions: commands.map(c => ({ to: c.data.to, task: c.data.instruction, command_id: c.data.command_id })) };
-    return { file: create_(FOLDERS.meetings, '會議_' + mid + '_decision_' + t + '_' + rand4_() + '.json', obj), commands: commands };
+    return { file: create_(FOLDERS.meetings, '會議_' + mid + '_decision_' + t + '_' + rand4_() + '.json', obj), commands: commands, minutes: ended };
   },
 
   // 專案（指令資料夾/專案_<project_id>.json）：名稱、目標、負責人、成員、期限
@@ -943,6 +1007,8 @@ function projectObj_(src, lead, members, rid) {
 }
 const pid_ = v => (/^P\d{14}[0-9a-z]{4}$/i.test(String(v || '')) ? String(v) : null);
 const str_ = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+// 老師打的字超過上限時回錯誤，不要默默截斷
+const long_ = (v, max, label) => { const s = typeof v === 'string' ? v.trim() : ''; if (s.length > max) throw bad_('「' + label + '」有 ' + s.length + ' 字，超過 ' + max + ' 字的上限'); return s; };
 const arr_ = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
 const bad_ = msg => { const e = new Error(msg); e.code = 'bad_request'; return e; };
 const now14_ = () => fmt14_(new Date());

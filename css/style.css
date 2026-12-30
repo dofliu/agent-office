@@ -250,7 +250,7 @@ details.sect > summary{cursor:pointer; font-weight:700; font-size:13px; padding:
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--p-work:#34d399; --p-busy:#fb923c; --p-rest:#a78bfa; --p-idle:#93aecb; --on-pc:#0a131b}}
 :root[data-theme="dark"]{--p-work:#34d399; --p-busy:#fb923c; --p-rest:#a78bfa; --p-idle:#93aecb; --on-pc:#0a131b}
 [data-st="working"]{--pc:var(--p-work)} [data-st="busy"]{--pc:var(--p-busy)} [data-st="resting"]{--pc:var(--p-rest)} [data-st="idle"]{--pc:var(--p-idle)}
-.avatar.pic{width:76px; height:76px; border-radius:6px; object-fit:cover; background:#fff; border:3px solid var(--pc)}
+.avatar.pic{width:92px; height:92px; border-radius:9px; object-fit:cover; background:#fff; border:3px solid var(--pc)}
 .st-tag{font-size:11px; font-weight:700; line-height:1.5; padding:0 8px; border-radius:999px; background:var(--pc); color:var(--on-pc)}
 
 /* 頭像一排 */
@@ -259,12 +259,11 @@ details.sect > summary{cursor:pointer; font-weight:700; font-size:13px; padding:
 .s-st{display:inline-flex; align-items:center; gap:5px; white-space:nowrap}
 .s-st i{width:8px; height:8px; border-radius:50%; background:var(--pc)}
 .s-st b{font-family:var(--f-mono); font-weight:500; color:var(--ink); font-variant-numeric:tabular-nums}
-.s-row{flex:1; min-width:0; display:flex; gap:6px; overflow-x:auto; padding:4px 2px 3px; scrollbar-width:thin}
+.s-row{--av:clamp(54px, 3.5vw, 68px); flex:1; min-width:0; display:flex; gap:4px; overflow-x:auto; padding:4px 2px 3px; scrollbar-width:thin}
 .s-empty{padding:16px 0}
-.sav{all:unset; box-sizing:border-box; position:relative; flex:none; width:56px; display:flex; flex-direction:column; align-items:center; gap:3px; cursor:pointer}
-.sav-pic{position:relative; display:block; width:48px; height:48px; overflow:hidden; border-radius:7px; background:#fff; border:2.5px solid var(--pc); transition:transform .15s ease}
+.sav{all:unset; box-sizing:border-box; position:relative; flex:none; width:calc(var(--av) + 8px); display:flex; flex-direction:column; align-items:center; gap:3px; cursor:pointer}
+.sav-pic{position:relative; display:block; box-sizing:border-box; width:var(--av); height:var(--av); overflow:hidden; border-radius:9px; background:#fff; border:2.5px solid var(--pc); transition:transform .15s ease}
 .sav-pic img,.sav-pic video{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block}
-.sav[data-st="idle"] .sav-pic img,.sav[data-st="idle"] .sav-pic video{filter:saturate(.65)}
 .sav-ini{position:absolute; inset:0; display:none; place-items:center; font-family:var(--f-display); font-weight:800; font-size:20px; color:var(--hue); background:color-mix(in oklab, var(--hue) 12%, #fff)}
 .sav.nopic .sav-ini{display:grid}
 .sav.nopic img,.sav.nopic video{display:none}
@@ -340,12 +339,12 @@ img.mav{background:#fff; border:1.5px solid var(--pc,var(--line))}
 
 /* 動態 */
 .ev{display:flex; flex-direction:column; gap:3px; padding:10px 0; border-bottom:1px solid color-mix(in oklab, var(--line) 75%, transparent)}
-.ev-main{all:unset; box-sizing:border-box; width:100%; display:grid; grid-template-columns:3.1em 30px minmax(0,1fr); gap:0 10px; align-items:start; cursor:pointer; color:var(--ink)}
+.ev-main{all:unset; box-sizing:border-box; width:100%; display:grid; grid-template-columns:44px 36px minmax(0,1fr); gap:0 10px; align-items:start; cursor:pointer; color:var(--ink)}
 .ev-main:focus-visible{outline:2px solid var(--accent); outline-offset:2px; border-radius:6px}
 .ev-main:hover .ev-head{color:var(--accent)}
 .ev-time{padding-top:4px; font-family:var(--f-mono); font-size:11.5px; color:var(--muted); font-variant-numeric:tabular-nums}
 .ev.new .ev-time{color:var(--bad); font-weight:500}
-.ev .mav{width:30px; height:30px; font-size:13px; border-radius:7px}
+.ev .mav{width:36px; height:36px; font-size:14px; border-radius:7px}
 .ev .mav.t{border-radius:50%}
 .ev-txt{min-width:0; display:flex; flex-direction:column; gap:2px}
 .ev-line{display:flex; flex-wrap:wrap; align-items:center; gap:3px 6px; font-size:12.5px}
@@ -354,7 +353,7 @@ img.mav{background:#fff; border:1.5px solid var(--pc,var(--line))}
 .ev-ask{font-size:11px; font-weight:700; line-height:1.55; padding:0 6px; border-radius:4px; color:var(--surface); background:var(--warn)}
 .ev-head{font-size:13.5px; font-weight:700; line-height:1.45; overflow-wrap:anywhere}
 .ev-body{font-size:12.5px; line-height:1.55; color:var(--muted); overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden}
-.ev-q{all:unset; box-sizing:border-box; align-self:flex-start; max-width:calc(100% - 3.1em - 40px); margin-left:calc(3.1em + 40px); font-size:11.5px; color:var(--accent); cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.ev-q{all:unset; box-sizing:border-box; align-self:flex-start; max-width:calc(100% - 100px); margin-left:100px; font-size:11.5px; color:var(--accent); cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .ev-q:hover,.ev-q:focus-visible{text-decoration:underline}
 .ev-day{padding:16px 0 5px; font-size:12.5px; font-weight:700; color:var(--ink); border-bottom:1.5px solid var(--ink)}
 .ev-day:first-child{padding-top:2px}
@@ -401,14 +400,13 @@ img.mav{background:#fff; border:1.5px solid var(--pc,var(--line))}
   .strip{flex-direction:column; align-items:stretch; gap:4px}
   .stats .stat{display:none}   /* 手機：統計數字收起來（今天的數字在日報），留按鈕與 TEAM 篩選 */
   .s-sum{display:flex; flex-wrap:wrap; gap:2px 12px}
-  .sav{width:50px}
-  .sav-pic{width:44px; height:44px}
+  .s-row{--av:54px}
   .paper{grid-template-columns:minmax(0,1fr) max-content; gap:6px 12px; padding:10px 12px}
   .pp-head{grid-column:1/-1; grid-row:2; padding-left:0; border-left:0}
   .pp-title{font-size:17px}
-  .ev-main{grid-template-columns:2.9em 28px minmax(0,1fr); gap:0 8px}
-  .ev .mav{width:28px; height:28px}
-  .ev-q{margin-left:calc(2.9em + 36px); max-width:calc(100% - 2.9em - 36px)}
+  .ev-main{grid-template-columns:41px 34px minmax(0,1fr); gap:0 8px}
+  .ev .mav{width:34px; height:34px}
+  .ev-q{margin-left:91px; max-width:calc(100% - 91px)}
 }
 @media (prefers-reduced-motion: reduce){.sav-pic{transition:none}}
 

@@ -22,7 +22,7 @@ window.AGENT_OFFICE_CONFIG = {
   dismissDays: 14,
 
   // （可省略）頭像：首頁上面一排，每位代理人一個，依最新工作換成四種狀態的圖。圖放在 picDir，檔名是 <pic>_<狀態>.<picExt>：
-  //   <pic>_working（工作中）、<pic>_busy（忙碌中）、<pic>_resting（休息中）、<pic>_idle（閒置中），正方形，建議 360～512 像素。
+  //   <pic>_working（工作中）、<pic>_busy（忙碌中）、<pic>_resting（休息中）、<pic>_idle（閒置中），正方形，建議 256～512 像素、白底、臉大一點。
   // picExt：jpg、png 是靜態圖；gif、webp 是動畫圖；mp4、webm 是短影片（無聲、循環，建議 2～4 秒、每個 300 KB 以內）。
   picDir: 'img/agents/',
   picExt: 'jpg',

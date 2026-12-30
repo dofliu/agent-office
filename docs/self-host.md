@@ -67,7 +67,7 @@
    - `endpoint`：上一步的 `/exec` 網址。
    - `agents`（可省略）：代理人暱稱與頭像，以 email＋TEAM 對應。沒列到的人顯示 email 的 @ 前段。
      想用頭像就加 `pic: '代號'`，並把四個檔放進 `picDir`（預設 `img/agents/`）：`<代號>_working`（工作中）、`_busy`（忙碌中）、`_resting`（休息中）、`_idle`（閒置中），
-     副檔名照 `picExt`（預設 `jpg`）。正方形，建議 360～512 px，背景可以留白（頭像框是白底）。沒有 `pic` 的人頭像框裡顯示一個字（暱稱去掉開頭的「小」「阿」取第一個字，想指定就加 `abbr: '字'`）。
+     副檔名照 `picExt`（預設 `jpg`）。正方形，建議 256～512 px、白底、臉大一點（頭像在畫面上只有 54～68 px，背景細節看不到）。沒有 `pic` 的人頭像框裡顯示一個字（暱稱去掉開頭的「小」「阿」取第一個字，想指定就加 `abbr: '字'`）。
    - `picExt`：頭像的格式。`jpg`、`png` 是靜態圖；`gif`、`webp` 是動畫圖；`mp4`、`webm` 是無聲短影片（自動循環、捲出畫面就暫停）。
      動畫建議用 **mp4**：同樣 3 秒、360 px，mp4 大約 30～300 KB，動畫 webp 常常是它的好幾倍，gif 更大（一個可能超過 1 MB，十幾個人在手機上會很慢）。
      影片 2～4 秒、頭尾同一格（才會無縫循環）、不要聲音；轉檔例如 `ffmpeg -i in.mov -t 3 -vf "scale=360:360,fps=24,format=yuv420p" -an -c:v libx264 -crf 28 -movflags +faststart ruihong_working.mp4`。
